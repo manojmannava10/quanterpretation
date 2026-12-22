@@ -1,0 +1,371 @@
+# quantbench — Project Context
+
+> Build context for an AI coding assistant (or a human). Read this whole file before writing code.
+> "quantbench" is a working name; rename freely.
+
+---
+
+## 1. What we're building
+
+A command-line tool that answers one question:
+
+**"Which local LLM and which quantisation gives the best results on *my* tasks, on *my* hardware?"**
+
+The user writes a YAML file of test prompts taken from their real work, each with an automatic way to check the answer. The tool runs every test against every chosen model (via Ollama or a llama.cpp server). It records answer quality, speed, and memory use, then produces an HTML report. The report's main chart plots **quality vs. speed** and highlights the **Pareto frontier**: the models that no other model beats on both quality and speed at once.
+
+### The problem (real demand)
+
+- *"The list of models and the information about what they're good at is just too splintered and spread out… I can't realistically try them all."* — [HN, Sep 2026](https://news.ycombinator.com/item?id=49751471)
+- *"I wish there was a better metric like intelligence per second that couldn't be gamed by quantizing models."* — [HN, Dec 2026](https://news.ycombinator.com/item?id=50957359)
+
+### How existing tools fall short
+
+| Tool | What it does | Gap |
+|---|---|---|
+| llama-bench, LocalScore | Speed on your hardware | No answer quality |
+| LocalBench | Speed + public intelligence index | Quality is a public ranking, not *your* tasks |
+| promptfoo, DeepEval | Quality on your prompts | Not built to compare hardware speed, memory, or quantisation levels |
+
+**quantbench's difference:** quality *and* speed, on the user's own tasks and hardware, across quantisation levels, in one report.
+
+---
+
+## 2. Goals and non-goals
+
+### Goals (v1)
+- Run a YAML test suite against N local models.
+- Score answers automatically (deterministic checks first; LLM judge optional).
+- Measure speed and memory accurately (warm-up, repeats, fixed seed).
+- Store all results in SQLite so runs can be compared later.
+- Generate a single self-contained `report.html` with charts.
+- Ship a starter test suite so the tool is useful out of the box.
+- Installable with `pipx install quantbench` / `uv tool install quantbench`.
+
+### Non-goals (v1)
+- No GUI or web server (the HTML report is static).
+- No cloud/API models (OpenAI, Anthropic, etc.). This may come later via the backend interface.
+- No model downloading/management. The user pulls models with Ollama themselves.
+- No secure sandbox for code execution (see §9). It runs locally, for the user's own tests.
+
+---
+
+## 3. Tech stack
+
+| Concern | Choice | Why |
+|---|---|---|
+| Language | Python 3.11+ | Ecosystem, user familiarity |
+| Packaging / env | `uv`, `pyproject.toml`, `src/` layout | Fast, modern |
+| CLI | `typer` | Simple, typed |
+| Terminal output | `rich` | Progress bars, tables |
+| HTTP | `httpx` (sync is fine for v1) | Streaming support, easy to mock |
+| Config validation | `pydantic` v2 | Clear errors for bad YAML |
+| YAML | `pyyaml` | Standard |
+| JSON schema checks | `jsonschema` | For the `json_schema` scorer |
+| Storage | `sqlite3` (stdlib) | Zero setup |
+| Report | `jinja2` template + Plotly.js (inlined or from CDN) | One portable HTML file |
+| Tests | `pytest`, `respx` (mock httpx) | No real model needed in CI |
+| Lint/format | `ruff` | One tool |
+
+---
+
+## 4. Architecture
+
+```
+tests.yaml ──► loader (pydantic) ──► runner ──► backend (Ollama | llama.cpp)
+                                       │
+                                       ├──► scorers (exact, regex, json_schema, python_tests, llm_judge)
+                                       │
+                                       └──► store (SQLite) ──► report (Jinja2 + Plotly) ──► report.html
+```
+
+### Directory layout
+
+```
+quantbench/
+├── pyproject.toml
+├── README.md
+├── src/quantbench/
+│   ├── __init__.py
+│   ├── cli.py            # typer app: models, run, report, compare
+│   ├── config.py         # pydantic models for the suite YAML
+│   ├── runner.py         # loops models × tests × repeats, warm-up, timing
+│   ├── metrics.py        # aggregation, quality-per-minute, Pareto frontier
+│   ├── store.py          # SQLite schema + read/write
+│   ├── backends/
+│   │   ├── base.py       # Backend protocol + GenerationResult dataclass
+│   │   ├── ollama.py
+│   │   └── llamacpp.py
+│   ├── scorers/
+│   │   ├── base.py       # Scorer protocol + ScoreResult
+│   │   ├── exact.py
+│   │   ├── regex.py
+│   │   ├── json_schema.py
+│   │   ├── python_tests.py
+│   │   └── llm_judge.py
+│   └── report/
+│       ├── render.py
+│       └── template.html.j2
+├── suites/
+│   └── starter.yaml      # bundled starter suite
+└── tests/                # pytest, uses respx to fake backends
+```
+
+### Core interfaces
+
+```python
+@dataclass
+class GenerationResult:
+    text: str
+    prompt_tokens: int
+    output_tokens: int
+    ttft_s: float | None        # time to first token (streaming)
+    total_s: float              # wall-clock end to end
+    load_s: float | None        # model load time if reported
+    tokens_per_s: float         # output_tokens / generation time
+    memory_bytes: int | None    # model memory footprint if available
+    raw: dict                   # backend's raw response for debugging
+
+class Backend(Protocol):
+    name: str
+    def list_models(self) -> list[ModelInfo]: ...
+    def generate(self, model: str, prompt: str, system: str | None,
+                 options: GenOptions) -> GenerationResult: ...
+    def unload(self, model: str) -> None: ...   # free memory between models
+
+@dataclass
+class ScoreResult:
+    passed: bool
+    score: float        # 0.0–1.0 (binary scorers use 0 or 1)
+    detail: str         # why it failed, shown in the report
+
+class Scorer(Protocol):
+    def score(self, output: str, check: CheckConfig) -> ScoreResult: ...
+```
+
+---
+
+## 5. Backends
+
+### Ollama (primary, build first)
+Default base URL `http://localhost:11434`. **Verify field names against current Ollama API docs before relying on them.**
+
+- `GET /api/tags`: installed models. `details` includes `parameter_size`, `quantization_level`, and `family`.
+- `POST /api/chat` (or `/api/generate`) with `options: {temperature, seed, num_ctx, num_predict}`.
+  - Non-streaming responses include `total_duration`, `load_duration`, `prompt_eval_count`, `prompt_eval_duration`, `eval_count`, and `eval_duration` (**nanoseconds**).
+  - For **time to first token**, use `stream: true` and time the first chunk with content. The final chunk still carries the duration fields.
+- `GET /api/ps`: loaded models, including `size` and `size_vram`. Use these for memory.
+- Unload a model by sending a request with `keep_alive: 0`.
+
+### llama.cpp server (second)
+- `POST /completion` returns a `timings` object (`prompt_n`, `prompt_ms`, `predicted_n`, `predicted_ms`, `predicted_per_second`).
+- An OpenAI-compatible endpoint at `/v1/chat/completions` also exists.
+- A server usually hosts one model, so treat each server URL as one model in config.
+
+---
+
+## 6. Test suite format (YAML)
+
+```yaml
+suite: my-tasks
+defaults:
+  temperature: 0
+  seed: 42
+  max_tokens: 512
+  num_ctx: 4096
+  repeats: 3          # runs per test per model (for variance)
+  timeout_s: 120
+
+tests:
+  - id: extract-invoice-total
+    category: extraction
+    prompt: |
+      Extract the total amount from this invoice. Reply with only the number.
+      INVOICE #1042 ... Subtotal: 180.00  Tax: 14.40  TOTAL: 194.40
+    check:
+      type: regex
+      pattern: '^\s*\$?194\.40\s*$'
+
+  - id: capital-exact
+    category: knowledge
+    prompt: "What is the capital of Australia? One word."
+    check:
+      type: exact
+      expected: "Canberra"
+      normalize: true        # strip, lowercase, drop trailing punctuation
+
+  - id: person-json
+    category: structured-output
+    prompt: "Return JSON with keys name (string) and age (int) for: 'Ana, 31'. JSON only."
+    check:
+      type: json_schema
+      extract: true          # pull the first {...} block / strip ```json fences
+      schema:
+        type: object
+        required: [name, age]
+        properties:
+          name: {type: string}
+          age: {type: integer}
+
+  - id: fizzbuzz
+    category: coding
+    prompt: "Write a Python function fizzbuzz(n) returning 'Fizz', 'Buzz', 'FizzBuzz' or str(n). Code only."
+    check:
+      type: python_tests
+      tests: |
+        assert fizzbuzz(3) == "Fizz"
+        assert fizzbuzz(5) == "Buzz"
+        assert fizzbuzz(15) == "FizzBuzz"
+        assert fizzbuzz(7) == "7"
+
+  - id: summarise-email
+    category: summarisation
+    prompt: "Summarise in one sentence: ..."
+    check:
+      type: llm_judge
+      judge_model: "qwen3:14b"     # any installed model
+      rubric: "Pass if the summary mentions the deadline (Friday) and the budget cut. One sentence only."
+```
+
+Per-test fields can override any `defaults` value. Validate everything with pydantic and give clear error messages (test id + field).
+
+---
+
+## 7. Scorers
+
+| Type | Behaviour |
+|---|---|
+| `exact` | Compare to `expected` after optional normalisation. Allow a list of accepted answers. |
+| `regex` | `re.search` with `pattern`; optional `flags`. |
+| `json_schema` | Optionally extract JSON from fences/prose, then parse it and validate with `jsonschema`. Report the parse or validation error in `detail`. |
+| `python_tests` | Extract the code block, write code + tests to a temp dir, and run `python -I` in a subprocess with a timeout. It passes if the exit code is 0; on failure, capture stderr into `detail`. |
+| `llm_judge` | Ask `judge_model` to return JSON `{"pass": bool, "reason": str}` against the rubric, at temperature 0. Mark judge-scored results as such in the report. |
+
+Scorers must never crash the run. Any exception becomes `passed=False` with the error in `detail`.
+
+---
+
+## 8. Metrics and the key chart
+
+Per **model** (aggregated over tests × repeats):
+
+- **Pass rate**: passed / total (0–1). Also report it per category.
+- **Median tokens/sec**: generation speed.
+- **Median TTFT**: responsiveness.
+- **Median end-to-end latency per test**
+- **Memory footprint**: from `/api/ps` while loaded.
+- **Correct answers per minute** (headline "quality per second" metric):
+  `pass_rate × (60 / mean_end_to_end_seconds_per_test)`
+  Rationale: it rewards a model that is both right and fast, and a fast but wrong quantisation can't game it.
+- **Consistency**: the share of tests where every repeat gave the same pass/fail. Flag flaky tests.
+
+**Pareto frontier:** treat each model as a point (x = median latency, lower is better; y = pass rate, higher is better). A model is on the frontier if no other model is at least as good on both and strictly better on one. Unit-test this function carefully.
+
+---
+
+## 9. Measurement rules (correctness matters most here)
+
+1. **Warm-up:** before timing a model, send one throwaway request so load time doesn't pollute results. Record load time separately.
+2. **One model loaded at a time:** unload the previous model before switching so memory and speed numbers are clean.
+3. **Determinism:** default to `temperature: 0` and a fixed `seed`, but still run `repeats` times. Local inference isn't fully deterministic.
+4. **Use medians**, not means, for timing. Show min/max or the interquartile range in the report.
+5. **Same settings for all models:** same `num_ctx`, `max_tokens`, and system prompt. Record them in the run metadata.
+6. **Record the environment:** OS, CPU, RAM, GPU/Apple chip (`sysctl -n machdep.cpu.brand_string` on macOS), and backend version. Store this with every run.
+7. **Code execution warning:** `python_tests` runs model-written code on the user's machine. Use a temp dir, `python -I`, a timeout, and no network-dependent tests. Document clearly that it is **not a security sandbox**.
+
+---
+
+## 10. Storage (SQLite)
+
+```sql
+runs(id TEXT PK, started_at TEXT, suite_name TEXT, suite_hash TEXT,
+     backend TEXT, env_json TEXT, settings_json TEXT)
+results(id INTEGER PK, run_id TEXT, model TEXT, quant TEXT, param_size TEXT,
+        test_id TEXT, category TEXT, repeat INTEGER,
+        passed INTEGER, score REAL, detail TEXT, scorer TEXT,
+        output TEXT, prompt_tokens INTEGER, output_tokens INTEGER,
+        ttft_s REAL, total_s REAL, tokens_per_s REAL, memory_bytes INTEGER,
+        error TEXT)
+```
+
+Default location: `./quantbench.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed.
+
+---
+
+## 11. CLI
+
+```
+quantbench models                         # list installed models with size + quant
+quantbench run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
+                          [--backend ollama|llamacpp] [--url URL]
+                          [--db PATH] [--no-cache]
+quantbench report [RUN_ID] [--out report.html] [--open]   # default: latest run
+quantbench compare RUN_A RUN_B            # e.g. same suite, different machines
+quantbench init                           # copy starter suite into cwd
+```
+
+While a run is in progress, show a `rich` progress bar (model × test). When it finishes, print a summary table: model, pass rate, tok/s, latency, correct/min, and a ★ for models on the Pareto frontier.
+
+---
+
+## 12. Report (`report.html`)
+
+Make it a single self-contained file. It should be clean and readable, look good in screenshots for the README, and support both light and dark themes.
+
+1. **Header:** suite name, date, machine specs, and settings.
+2. **Headline chart:** scatter of pass rate (y) vs. median latency (x). Bubble size is memory. Frontier models are highlighted and connected with a line. Hovering shows model, quant, and metrics.
+3. **Leaderboard table:** sortable, with the columns from §11.
+4. **Category breakdown:** heatmap of models × categories by pass rate.
+5. **Test × model grid:** pass/fail cells. Clicking a cell shows the model's output and the scorer's `detail`.
+6. **Flaky tests:** a list of tests whose result changed between repeats.
+
+---
+
+## 13. Starter suite (`suites/starter.yaml`)
+
+About 15 tests across 5 categories, all automatically checkable without an LLM judge:
+- **extraction** (3): numbers, dates, and names from messy text → `regex`/`exact`
+- **structured-output** (3): JSON with a schema → `json_schema`
+- **coding** (4): small Python functions → `python_tests`
+- **reasoning** (3): short arithmetic and logic puzzles with one right answer → `exact`
+- **instruction-following** (2): "reply in exactly 3 bullet points" style → `regex`
+
+---
+
+## 14. Milestones and acceptance criteria
+
+**M1: Walking skeleton (day 1)**
+- `quantbench models` lists Ollama models.
+- `quantbench run` executes a suite with `exact` + `regex` scorers against 2+ models and writes to SQLite.
+- Summary table printed. Warm-up + unload are implemented.
+- Unit tests for config loading and both scorers, with the backend mocked via `respx`.
+
+**M2: Full scoring + metrics (day 2)**
+- `json_schema` and `python_tests` scorers, including code-block extraction.
+- Repeats, medians, correct-answers-per-minute, Pareto frontier (with unit tests), TTFT via streaming, memory via `/api/ps`, environment capture.
+- Caching.
+
+**M3: Report (day 3)**
+- `quantbench report` generates the HTML described in §12, and `--open` opens it.
+
+**M4: Polish (week 2)**
+- `llm_judge` scorer, llama.cpp backend, `compare` command, `init` command, starter suite.
+- README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments).
+- GitHub Actions running ruff + pytest. Publish to PyPI.
+
+**Stretch:** cloud API backends for local-vs-cloud comparison, a sweep over context lengths, and quantisation "quality cliff" detection (where quality drops sharply between quant levels of the same model).
+
+---
+
+## 15. Engineering conventions
+
+- Type hints everywhere. Run `ruff check` and `ruff format` clean.
+- No real network calls in unit tests (use `respx`). Mark one optional integration test `@pytest.mark.ollama`, skipped if Ollama isn't running.
+- Small, focused modules; no premature abstraction beyond the Backend/Scorer protocols.
+- Errors shown to users should say *what* went wrong and *how to fix it* (e.g. "Ollama not reachable at localhost:11434. Is `ollama serve` running?").
+- Commit after each milestone with a clear message.
+
+---
+
+## 16. Resume framing (for the README / portfolio)
+
+> Built an open-source LLM evaluation tool that benchmarks local models on user-defined tasks, measuring quality, latency, throughput, and memory across quantisation levels. It identifies Pareto-optimal models per machine. Python, SQLite, Plotly; tested with mocked backends; published to PyPI.

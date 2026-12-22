@@ -1,0 +1,51 @@
+# Tiny M1 smoke suite: exact + regex checks only.
+suite: smoke
+defaults:
+  temperature: 0
+  seed: 42
+  max_tokens: 128
+  num_ctx: 4096
+  repeats: 2
+  timeout_s: 120
+
+tests:
+  - id: capital-exact
+    category: knowledge
+    prompt: "What is the capital of Australia? One word."
+    check:
+      type: exact
+      expected: "Canberra"
+      normalize: true
+
+  - id: extract-invoice-total
+    category: extraction
+    prompt: |
+      Extract the total amount from this invoice. Reply with only the number.
+      INVOICE #1042  Widgets x3 @ 60.00  Subtotal: 180.00  Tax: 14.40  TOTAL: 194.40
+    check:
+      type: regex
+      pattern: '^\s*\$?194\.40\s*$'
+
+  - id: extract-date
+    category: extraction
+    prompt: |
+      What date is the meeting? Reply with only the date in YYYY-MM-DD format.
+      "Hi team, let's move the planning meeting to Tuesday, March 3rd 2026 at 10am. Thanks, Jo"
+    check:
+      type: regex
+      pattern: '^\s*2026-03-03\s*$'
+
+  - id: multiply
+    category: reasoning
+    prompt: "What is 17 multiplied by 23? Reply with only the number."
+    check:
+      type: exact
+      expected: 391
+      normalize: true
+
+  - id: three-bullets
+    category: instruction-following
+    prompt: "List exactly three fruits as a bulleted list, one per line, each line starting with '- '. No other text."
+    check:
+      type: regex
+      pattern: '^\s*(- [^\n]+\n){2}- [^\n]+\s*$'
