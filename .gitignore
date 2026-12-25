@@ -9,8 +9,8 @@ wheels/
 # Virtual environments
 .venv
 
-# quantbench
-quantbench.db
+# quanterpretation
+quanterpretation.db
 *.db-journal
 .pytest_cache/
 .ruff_cache/

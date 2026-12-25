@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from quantbench.config import ExactCheck
-from quantbench.scorers.base import ScoreResult, preview
+from quanterpretation.config import ExactCheck
+from quanterpretation.scorers.base import ScoreResult, preview
 
 _TRAILING_PUNCTUATION = ".,!?;:"
 

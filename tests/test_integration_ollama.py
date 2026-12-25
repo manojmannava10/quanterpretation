@@ -5,8 +5,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from quantbench.backends.base import GenOptions
-from quantbench.backends.ollama import DEFAULT_URL, OllamaBackend
+from quanterpretation.backends.base import GenOptions
+from quanterpretation.backends.ollama import DEFAULT_URL, OllamaBackend
 
 
 def _ollama_models() -> list[str]:

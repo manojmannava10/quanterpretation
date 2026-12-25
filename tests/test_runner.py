@@ -3,12 +3,12 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from quantbench.backends.base import BackendUnavailable
-from quantbench.backends.ollama import OllamaBackend
-from quantbench.config import load_suite
-from quantbench.metrics import summarise
-from quantbench.runner import WARMUP_PROMPT, ProgressEvent, run_suite, total_steps
-from quantbench.store import Store
+from quanterpretation.backends.base import BackendUnavailable
+from quanterpretation.backends.ollama import OllamaBackend
+from quanterpretation.config import load_suite
+from quanterpretation.metrics import summarise
+from quanterpretation.runner import WARMUP_PROMPT, ProgressEvent, run_suite, total_steps
+from quanterpretation.store import Store
 from tests.conftest import OLLAMA, SIMPLE_SUITE
 
 

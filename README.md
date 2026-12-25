@@ -1,7 +1,7 @@
-# quantbench
+# Quanterpretation
 
 Which local LLM, at which quantisation, gives the best results on **your** tasks, on **your**
-hardware? quantbench runs your own YAML test prompts against Ollama models and records
+hardware? Quanterpretation runs your own YAML test prompts against Ollama models and records
 answer quality, speed and memory.
 
 > Status: milestone 1 (walking skeleton). See `CONTEXT.md` for the full spec and roadmap.
@@ -12,11 +12,11 @@ answer quality, speed and memory.
 ollama pull llama3.2:3b-instruct-q4_K_M
 ollama pull llama3.2:3b-instruct-q8_0
 
-uv run quantbench models
-uv run quantbench run suites/smoke.yaml --all
+uv run quanterpretation models
+uv run quanterpretation run suites/smoke.yaml --all
 ```
 
-Results go to `./quantbench.db` (SQLite; change it with `--db`).
+Results go to `./quanterpretation.db` (SQLite; change it with `--db`).
 
 ## Development
 

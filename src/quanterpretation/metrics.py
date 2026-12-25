@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from statistics import median
 
-from quantbench.store import ResultRow
+from quanterpretation.store import ResultRow
 
 
 @dataclass(frozen=True)

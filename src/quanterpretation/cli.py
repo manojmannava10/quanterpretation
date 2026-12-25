@@ -18,12 +18,12 @@ from rich.progress import (
 )
 from rich.table import Table
 
-from quantbench.backends.base import BackendError, ModelInfo
-from quantbench.backends.ollama import DEFAULT_URL, OllamaBackend
-from quantbench.config import SuiteError, load_suite, suite_hash
-from quantbench.metrics import ModelSummary, summarise
-from quantbench.runner import ProgressEvent, run_suite, total_steps
-from quantbench.store import DEFAULT_DB, Store
+from quanterpretation.backends.base import BackendError, ModelInfo
+from quanterpretation.backends.ollama import DEFAULT_URL, OllamaBackend
+from quanterpretation.config import SuiteError, load_suite, suite_hash
+from quanterpretation.metrics import ModelSummary, summarise
+from quanterpretation.runner import ProgressEvent, run_suite, total_steps
+from quanterpretation.store import DEFAULT_DB, Store
 
 app = typer.Typer(
     help="Benchmark local LLMs on your own prompts: quality, speed and memory.",
@@ -90,7 +90,7 @@ def _resolve_models(installed: list[ModelInfo], requested: list[str]) -> list[Mo
         names = ", ".join(sorted(by_name)) or "(none)"
         _fail(
             f"Model(s) not installed: {', '.join(missing)}.\n"
-            f"Installed: {names}\nPull with `ollama pull <name>`, or run `quantbench models`."
+            f"Installed: {names}\nPull with `ollama pull <name>`, or run `quanterpretation models`."
         )
     return chosen
 

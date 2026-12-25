@@ -1,5 +1,5 @@
 [project]
-name = "quantbench"
+name = "quanterpretation"
 version = "0.1.0"
 description = "Benchmark local LLMs on your own prompts: quality, speed and memory across quantisation levels."
 readme = "README.md"
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-quantbench = "quantbench.cli:app"
+quanterpretation = "quanterpretation.cli:app"
 
 [build-system]
 requires = ["uv_build>=0.11.16,<0.12.0"]

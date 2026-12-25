@@ -11,10 +11,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from quantbench.backends.base import Backend, BackendError, BackendUnavailable, ModelInfo
-from quantbench.config import Settings, Suite, SuiteTest
-from quantbench.scorers import score_output
-from quantbench.store import ResultRow, Store
+from quanterpretation.backends.base import Backend, BackendError, BackendUnavailable, ModelInfo
+from quanterpretation.config import Settings, Suite, SuiteTest
+from quanterpretation.scorers import score_output
+from quanterpretation.store import ResultRow, Store
 
 WARMUP_PROMPT = "Reply with the single word: ready"
 WARMUP_MAX_TOKENS = 8

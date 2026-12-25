@@ -4,9 +4,9 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from quantbench import cli
-from quantbench.cli import app
-from quantbench.store import Store
+from quanterpretation import cli
+from quanterpretation.cli import app
+from quanterpretation.store import Store
 from tests.conftest import OLLAMA, SIMPLE_SUITE
 
 runner = CliRunner()

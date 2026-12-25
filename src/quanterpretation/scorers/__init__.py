@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from quantbench.config import CheckConfig
-from quantbench.scorers.base import Scorer, ScoreResult
-from quantbench.scorers.exact import ExactScorer
-from quantbench.scorers.regex import RegexScorer
+from quanterpretation.config import CheckConfig
+from quanterpretation.scorers.base import Scorer, ScoreResult
+from quanterpretation.scorers.exact import ExactScorer
+from quanterpretation.scorers.regex import RegexScorer
 
 SCORERS: dict[str, Scorer] = {
     "exact": ExactScorer(),

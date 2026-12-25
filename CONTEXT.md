@@ -1,7 +1,7 @@
-# quantbench — Project Context
+# Quanterpretation — Project Context
 
 > Build context for an AI coding assistant (or a human). Read this whole file before writing code.
-> "quantbench" is a working name; rename freely.
+> Product name: Quanterpretation. The package and command are `quanterpretation`. (Formerly "quantbench".)
 
 ---
 
@@ -26,7 +26,7 @@ The user writes a YAML file of test prompts taken from their real work, each wit
 | LocalBench | Speed + public intelligence index | Quality is a public ranking, not *your* tasks |
 | promptfoo, DeepEval | Quality on your prompts | Not built to compare hardware speed, memory, or quantisation levels |
 
-**quantbench's difference:** quality *and* speed, on the user's own tasks and hardware, across quantisation levels, in one report.
+**Quanterpretation's difference:** quality *and* speed, on the user's own tasks and hardware, across quantisation levels, in one report.
 
 ---
 
@@ -39,7 +39,7 @@ The user writes a YAML file of test prompts taken from their real work, each wit
 - Store all results in SQLite so runs can be compared later.
 - Generate a single self-contained `report.html` with charts.
 - Ship a starter test suite so the tool is useful out of the box.
-- Installable with `pipx install quantbench` / `uv tool install quantbench`.
+- Installable with `pipx install quanterpretation` / `uv tool install quanterpretation`.
 
 ### Non-goals (v1)
 - No GUI or web server (the HTML report is static).
@@ -81,10 +81,10 @@ tests.yaml ──► loader (pydantic) ──► runner ──► backend (Ollam
 ### Directory layout
 
 ```
-quantbench/
+quanterpretation/
 ├── pyproject.toml
 ├── README.md
-├── src/quantbench/
+├── src/quanterpretation/
 │   ├── __init__.py
 │   ├── cli.py            # typer app: models, run, report, compare
 │   ├── config.py         # pydantic models for the suite YAML
@@ -287,20 +287,20 @@ results(id INTEGER PK, run_id TEXT, model TEXT, quant TEXT, param_size TEXT,
         error TEXT)
 ```
 
-Default location: `./quantbench.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed.
+Default location: `./quanterpretation.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed.
 
 ---
 
 ## 11. CLI
 
 ```
-quantbench models                         # list installed models with size + quant
-quantbench run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
+quanterpretation models                         # list installed models with size + quant
+quanterpretation run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
                           [--backend ollama|llamacpp] [--url URL]
                           [--db PATH] [--no-cache]
-quantbench report [RUN_ID] [--out report.html] [--open]   # default: latest run
-quantbench compare RUN_A RUN_B            # e.g. same suite, different machines
-quantbench init                           # copy starter suite into cwd
+quanterpretation report [RUN_ID] [--out report.html] [--open]   # default: latest run
+quanterpretation compare RUN_A RUN_B            # e.g. same suite, different machines
+quanterpretation init                           # copy starter suite into cwd
 ```
 
 While a run is in progress, show a `rich` progress bar (model × test). When it finishes, print a summary table: model, pass rate, tok/s, latency, correct/min, and a ★ for models on the Pareto frontier.
@@ -334,8 +334,8 @@ About 15 tests across 5 categories, all automatically checkable without an LLM j
 ## 14. Milestones and acceptance criteria
 
 **M1: Walking skeleton (day 1)**
-- `quantbench models` lists Ollama models.
-- `quantbench run` executes a suite with `exact` + `regex` scorers against 2+ models and writes to SQLite.
+- `quanterpretation models` lists Ollama models.
+- `quanterpretation run` executes a suite with `exact` + `regex` scorers against 2+ models and writes to SQLite.
 - Summary table printed. Warm-up + unload are implemented.
 - Unit tests for config loading and both scorers, with the backend mocked via `respx`.
 
@@ -345,7 +345,7 @@ About 15 tests across 5 categories, all automatically checkable without an LLM j
 - Caching.
 
 **M3: Report (day 3)**
-- `quantbench report` generates the HTML described in §12, and `--open` opens it.
+- `quanterpretation report` generates the HTML described in §12, and `--open` opens it.
 
 **M4: Polish (week 2)**
 - `llm_judge` scorer, llama.cpp backend, `compare` command, `init` command, starter suite.

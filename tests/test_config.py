@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from quantbench.config import ExactCheck, RegexCheck, SuiteError, load_suite
+from quanterpretation.config import ExactCheck, RegexCheck, SuiteError, load_suite
 from tests.conftest import SIMPLE_SUITE
 
 

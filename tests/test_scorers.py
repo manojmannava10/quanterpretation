@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from quantbench.config import ExactCheck, RegexCheck
-from quantbench.scorers import SCORERS, score_output
-from quantbench.scorers.exact import normalize_text
+from quanterpretation.config import ExactCheck, RegexCheck
+from quanterpretation.scorers import SCORERS, score_output
+from quanterpretation.scorers.exact import normalize_text
 
 
 def exact(expected, normalize=False) -> ExactCheck:

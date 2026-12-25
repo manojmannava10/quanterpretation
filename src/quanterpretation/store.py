@@ -12,7 +12,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-DEFAULT_DB = Path("quantbench.db")
+DEFAULT_DB = Path("quanterpretation.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (

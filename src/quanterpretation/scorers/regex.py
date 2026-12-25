@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from quantbench.config import RegexCheck
-from quantbench.scorers.base import ScoreResult, preview
+from quanterpretation.config import RegexCheck
+from quanterpretation.scorers.base import ScoreResult, preview
 
 
 class RegexScorer:

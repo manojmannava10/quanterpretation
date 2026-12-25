@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from quantbench.backends.base import (
+from quanterpretation.backends.base import (
     BackendError,
     BackendUnavailable,
     GenerationResult,
@@ -128,7 +128,7 @@ class OllamaBackend:
             if resp.status_code == 404 and model:
                 raise BackendError(
                     f"Ollama says: {error}. Pull the model with `ollama pull {model}`, "
-                    "or check the name with `quantbench models`."
+                    "or check the name with `quanterpretation models`."
                 )
             raise BackendError(f"Ollama returned HTTP {resp.status_code} for {path}: {error}")
         try:

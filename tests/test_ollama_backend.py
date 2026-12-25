@@ -5,8 +5,8 @@ import json
 import httpx
 import pytest
 
-from quantbench.backends.base import BackendError, BackendUnavailable, GenOptions
-from quantbench.backends.ollama import OllamaBackend
+from quanterpretation.backends.base import BackendError, BackendUnavailable, GenOptions
+from quanterpretation.backends.ollama import OllamaBackend
 from tests.conftest import OLLAMA, chat_response
 
 
