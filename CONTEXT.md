@@ -20,11 +20,7 @@ The user writes a YAML file of test prompts taken from their real work, each wit
 
 ### How existing tools fall short
 
-| Tool | What it does | Gap |
-|---|---|---|
-| llama-bench, LocalScore | Speed on your hardware | No answer quality |
-| LocalBench | Speed + public intelligence index | Quality is a public ranking, not *your* tasks |
-| promptfoo, DeepEval | Quality on your prompts | Not built to compare hardware speed, memory, or quantisation levels |
+See `COMPETITORS.md` for the competitor table and ideas.
 
 **Quanterpretation's difference:** quality *and* speed, on the user's own tasks and hardware, across quantisation levels, in one report.
 
