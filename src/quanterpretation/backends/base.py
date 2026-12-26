@@ -21,6 +21,7 @@ class ModelInfo:
     family: str | None = None
     parameter_size: str | None = None
     quantization_level: str | None = None
+    digest: str | None = None  # changes when the model is re-pulled with new weights
 
 
 @dataclass(frozen=True)
@@ -37,16 +38,20 @@ class GenerationResult:
     text: str
     prompt_tokens: int
     output_tokens: int
-    ttft_s: float | None  # time to first token (streaming; filled in M2)
+    ttft_s: float | None  # time to first token (streaming)
     total_s: float  # wall-clock end to end
     load_s: float | None  # model load time if reported
     tokens_per_s: float  # output_tokens / generation time
     memory_bytes: int | None  # model memory footprint if available
+    cached_prompt_tokens: int | None = None  # prompt tokens the backend already remembered
     raw: dict[str, Any] = field(default_factory=dict)  # backend's raw response for debugging
 
 
 class Backend(Protocol):
     name: str
+    base_url: str
+
+    def version(self) -> str | None: ...
 
     def list_models(self) -> list[ModelInfo]: ...
 
@@ -54,4 +59,4 @@ class Backend(Protocol):
         self, model: str, prompt: str, system: str | None, options: GenOptions
     ) -> GenerationResult: ...
 
-    def unload(self, model: str) -> None: ...
+    def unload(self, model: str) -> None: ...  # returns once the memory is free

@@ -168,7 +168,7 @@ def test_planned_check_type_says_not_supported_yet(write_suite):
         tests:
           - id: person-json
             prompt: hi
-            check: {type: json_schema, schema: {}}
+            check: {type: llm_judge, rubric: x}
         """,
     )
     assert "test 'person-json'" in msg
@@ -187,7 +187,7 @@ def test_unknown_check_type(write_suite):
         """,
     )
     assert "test 'a'" in msg
-    assert "'exact', 'regex'" in msg
+    assert "'exact', 'regex', 'json_schema', 'python_tests'" in msg
 
 
 def test_duplicate_ids_rejected(write_suite):
@@ -250,3 +250,53 @@ def test_invalid_yaml(write_suite):
 def test_non_mapping_yaml(write_suite):
     with pytest.raises(SuiteError, match="must be a YAML mapping"):
         load_suite(write_suite("- just\n- a list\n"))
+
+
+# --- json_schema and python_tests checks ------------------------------------------------
+
+
+def test_json_schema_and_python_tests_load(write_suite):
+    path = write_suite("""
+        suite: s
+        tests:
+          - id: person
+            prompt: hi
+            check: {type: json_schema, extract: true, schema: {type: object, required: [name]}}
+          - id: fizz
+            prompt: hi
+            check: {type: python_tests, tests: "assert f(1) == 2"}
+    """)
+    person, fizz = load_suite(path).tests
+    assert person.check.extract is True
+    assert person.check.json_schema == {"type": "object", "required": ["name"]}
+    assert fizz.check.timeout_s == 10
+
+
+def test_invalid_json_schema_is_reported_at_load_time(write_suite):
+    msg = _error(
+        write_suite,
+        """
+        suite: s
+        tests:
+          - id: person
+            prompt: hi
+            check: {type: json_schema, schema: {type: objekt}}
+        """,
+    )
+    assert "test 'person' (tests[0]) -> check.schema" in msg
+    assert "not a valid JSON Schema" in msg
+
+
+def test_broken_test_code_is_reported_at_load_time(write_suite):
+    msg = _error(
+        write_suite,
+        """
+        suite: s
+        tests:
+          - id: fizz
+            prompt: hi
+            check: {type: python_tests, tests: "assert f(1) =="}
+        """,
+    )
+    assert "test 'fizz' (tests[0]) -> check.tests" in msg
+    assert "isn't valid Python" in msg

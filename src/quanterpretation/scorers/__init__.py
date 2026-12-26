@@ -5,11 +5,15 @@ from __future__ import annotations
 from quanterpretation.config import CheckConfig
 from quanterpretation.scorers.base import Scorer, ScoreResult
 from quanterpretation.scorers.exact import ExactScorer
+from quanterpretation.scorers.json_schema import JsonSchemaScorer
+from quanterpretation.scorers.python_tests import PythonTestsScorer
 from quanterpretation.scorers.regex import RegexScorer
 
 SCORERS: dict[str, Scorer] = {
     "exact": ExactScorer(),
     "regex": RegexScorer(),
+    "json_schema": JsonSchemaScorer(),
+    "python_tests": PythonTestsScorer(),
 }
 
 

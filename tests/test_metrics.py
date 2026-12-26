@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import pytest
+
+from quanterpretation.metrics import Point, correct_per_minute, pareto_frontier, summarise
+from quanterpretation.store import ResultRow
+
+
+def row(model="m", test_id="t", repeat=1, passed=True, total_s=1.0, **kwargs) -> ResultRow:
+    values = {
+        "run_id": "r",
+        "quant": "Q4",
+        "param_size": "1B",
+        "category": "general",
+        "score": float(passed),
+        "detail": "",
+        "scorer": "exact",
+        "output": "",
+        "prompt_tokens": 1,
+        "output_tokens": 1,
+        "ttft_s": 0.1,
+        "tokens_per_s": 10.0,
+        "memory_bytes": 100,
+        "error": None,
+    }
+    return ResultRow(
+        model=model,
+        test_id=test_id,
+        repeat=repeat,
+        passed=passed,
+        total_s=total_s,
+        **{**values, **kwargs},
+    )
+
+
+# --- Pareto frontier --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("points", "expected"),
+    [
+        pytest.param([], "", id="empty"),
+        pytest.param([("a", 1, 0.5)], "a", id="single"),
+        pytest.param([("a", 1, 0.9), ("b", 2, 0.5)], "a", id="better-on-both"),
+        pytest.param([("a", 1, 0.5), ("b", 2, 0.9)], "ab", id="real-trade-off"),
+        pytest.param([("a", 1, 0.9), ("b", 2, 0.9)], "a", id="same-quality-faster-wins"),
+        pytest.param([("a", 1, 0.9), ("b", 1, 0.5)], "a", id="same-speed-better-wins"),
+        pytest.param([("a", 1, 0.9), ("b", 1, 0.9)], "ab", id="identical-both-stay"),
+        pytest.param([("a", 1, 0.9), ("b", 1, 0.9), ("c", 2, 0.9)], "ab", id="tie-beats-third"),
+        pytest.param(
+            [("a", 1, 0.4), ("b", 2, 0.6), ("c", 3, 0.5), ("d", 4, 0.9)], "abd", id="one-inside"
+        ),
+        pytest.param(
+            [("a", 1, 0.1), ("b", 10, 1.0), ("c", 5, 0.2)], "abc", id="below-the-line-still-counts"
+        ),
+    ],
+)
+def test_pareto_frontier(points, expected):
+    pts = [Point(name, latency, rate) for name, latency, rate in points]
+    assert pareto_frontier(pts) == set(expected)
+    assert pareto_frontier(pts[::-1]) == set(expected)  # order doesn't matter
+
+
+# --- correct answers per minute ---------------------------------------------------------
+
+
+def test_correct_per_minute_matches_the_spec_formula():
+    rows = [row(total_s=1.0), row(total_s=3.0, passed=False)]
+    assert correct_per_minute(rows) == pytest.approx(0.5 * 60 / 2.0)
+
+
+def test_time_lost_to_timeouts_counts():
+    fast = [row(total_s=1.0)]
+    with_timeout = [*fast, row(total_s=119.0, passed=False, error="timed out")]
+    assert correct_per_minute(with_timeout) == pytest.approx(0.5 * 60 / 60)
+
+
+def test_correct_per_minute_without_timings():
+    assert correct_per_minute([row(total_s=None)]) is None
+
+
+# --- summaries --------------------------------------------------------------------------
+
+
+def test_medians_shrug_off_an_outlier_and_skip_errors():
+    rows = [
+        row(total_s=1.0, tokens_per_s=10, ttft_s=0.1),
+        row(total_s=2.0, tokens_per_s=20, ttft_s=0.2),
+        row(total_s=90.0, tokens_per_s=30, ttft_s=9.0),
+        row(total_s=500.0, tokens_per_s=None, ttft_s=None, passed=False, error="timed out"),
+    ]
+    (s,) = summarise(rows)
+    assert (s.median_latency_s, s.median_tokens_per_s, s.median_ttft_s) == (2.0, 20, 0.2)
+    assert (s.total, s.passed, s.errors, s.pass_rate) == (4, 3, 1, 0.75)
+
+
+def test_flaky_tests_and_consistency():
+    rows = [
+        row(test_id="steady", repeat=1),
+        row(test_id="steady", repeat=2),
+        row(test_id="always-wrong", repeat=1, passed=False),
+        row(test_id="always-wrong", repeat=2, passed=False),
+        row(test_id="flaky", repeat=1),
+        row(test_id="flaky", repeat=2, passed=False),
+    ]
+    (s,) = summarise(rows)
+    assert s.flaky_tests == ("flaky",)
+    assert s.consistency == pytest.approx(2 / 3)
+
+
+def test_consistency_is_unknown_without_repeats():
+    (s,) = summarise([row()])
+    assert (s.consistency, s.flaky_tests) == (None, ())
+
+
+def test_pass_rate_per_category():
+    rows = [row(category="a"), row(category="a", passed=False), row(category="b")]
+    (s,) = summarise(rows)
+    assert s.category_pass_rates == {"a": 0.5, "b": 1.0}
+
+
+def test_frontier_flag_ignores_models_that_got_nothing_right_or_only_errored():
+    rows = [
+        row("good", total_s=2.0),
+        row("fast-but-useless", total_s=0.1, passed=False),
+        row("broken", total_s=0.1, passed=False, error="boom"),
+        row("slower", total_s=3.0),
+    ]
+    assert [s.model for s in summarise(rows) if s.on_frontier] == ["good"]

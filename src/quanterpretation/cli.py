@@ -1,4 +1,4 @@
-"""Command-line interface. M1: `models` and `run`."""
+"""Command-line interface: `models` and `run`."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Annotated, NoReturn
 import typer
 from rich import box
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -18,6 +19,7 @@ from rich.progress import (
 )
 from rich.table import Table
 
+from quanterpretation import environment
 from quanterpretation.backends.base import BackendError, ModelInfo
 from quanterpretation.backends.ollama import DEFAULT_URL, OllamaBackend
 from quanterpretation.config import SuiteError, load_suite, suite_hash
@@ -37,7 +39,7 @@ UrlOption = Annotated[str, typer.Option("--url", help="Ollama base URL.")]
 
 
 def _fail(message: str) -> NoReturn:
-    err_console.print(f"[bold red]Error:[/] {message}")
+    err_console.print(f"[bold red]Error:[/] {escape(message)}")
     raise typer.Exit(code=1)
 
 
@@ -45,8 +47,8 @@ def _gb(n: int | None) -> str:
     return f"{n / 1e9:.1f} GB" if n else "-"
 
 
-def _fmt(value: float | None, spec: str, suffix: str = "") -> str:
-    return "-" if value is None else f"{value:{spec}}{suffix}"
+def _fmt(value: float | None, spec: str) -> str:
+    return "-" if value is None else f"{value:{spec}}"
 
 
 @app.command()
@@ -107,6 +109,9 @@ def run(
     ] = None,
     url: UrlOption = DEFAULT_URL,
     db: Annotated[Path, typer.Option("--db", help="SQLite results file.")] = DEFAULT_DB,
+    no_cache: Annotated[
+        bool, typer.Option("--no-cache", help="Re-measure everything, ignoring earlier results.")
+    ] = False,
 ) -> None:
     """Run a test suite against one or more models and store the results."""
     if bool(model_list) == all_models:
@@ -135,6 +140,11 @@ def run(
         f"Suite [bold]{suite.suite}[/]: {len(suite.tests)} tests x {len(targets)} model(s) "
         f"= {steps} generations"
     )
+    if any(t.check.type == "python_tests" for t in suite.tests):
+        console.print(
+            "[yellow]Note:[/] python_tests checks run model-written code on this machine. "
+            "This is not a security sandbox."
+        )
 
     with (
         Store(db) as store,
@@ -165,49 +175,72 @@ def run(
                 progress.console.print(f"[yellow]Warning ({ev.model}):[/] {ev.message}")
 
         try:
-            outcome = run_suite(
+            run_id = run_suite(
                 suite,
                 backend,
                 targets,
                 store,
                 suite_hash=suite_hash(suite_path),
+                env=environment.capture(),
                 repeats=repeats,
+                use_cache=not no_cache,
                 listener=on_event,
             )
         except BackendError as e:
-            _fail(f"{e}\nPartial results were saved to {db}.")
-        summaries = summarise(store.results(outcome.run_id), outcome.load_times)
+            _fail(
+                f"{e}\nFinished results were saved to {db}. Once that's fixed, run the same "
+                "command again to carry on where this stopped."
+            )
+        rows = store.results(run_id)
+        summaries = summarise(rows)
 
     console.print(_summary_table(summaries))
-    console.print(f"Saved to [bold]{db}[/] as run [bold]{outcome.run_id}[/]")
+    for s in summaries:
+        if s.errors:
+            first = next(r.error for r in rows if r.model == s.model and r.error)
+            console.print(
+                f"[red]{s.errors} of {s.total} generations failed[/] on {s.model} "
+                f"(counted as wrong). First error: {escape(first)}"
+            )
+        if s.flaky_tests:
+            console.print(
+                f"[yellow]Flaky[/] on {s.model} (some repeats passed, some failed): "
+                f"{', '.join(s.flaky_tests)}"
+            )
+    if reused := sum(s.reused for s in summaries):
+        console.print(
+            f"Reused {reused} of {steps} results from earlier runs. "
+            "Use --no-cache to measure them again."
+        )
+    console.print(f"Saved to [bold]{db}[/] as run [bold]{run_id}[/]")
 
 
 def _summary_table(summaries: list[ModelSummary]) -> Table:
-    show_errors = any(s.errors for s in summaries)
     table = Table(
         title="Summary",
         box=box.SIMPLE_HEAD,
-        caption="tok/s and Time (end-to-end) are medians per test; Load = warm-up load time",
+        pad_edge=False,
+        padding=(0, 1, 0, 0),
+        caption="★ = no other model does as well on both speed and pass rate. Speeds are medians.",
     )
-    # The model name matters most, so never truncate it; other columns squeeze instead.
-    table.add_column("Model", style="bold", no_wrap=True)
+    # Numbers are never cut short: on a narrow terminal only a long model name wraps.
+    table.add_column("", no_wrap=True)
+    table.add_column("Model", style="bold", overflow="fold")
     table.add_column("Quant", no_wrap=True)
-    table.add_column("Pass rate", justify="right", no_wrap=True)
-    table.add_column("tok/s", justify="right")
-    table.add_column("Time (s)", justify="right")
-    table.add_column("Load (s)", justify="right")
-    if show_errors:
-        table.add_column("Errors", justify="right")
+    headings = ["Pass\nrate", "Correct\n/min", "tok/s", "TTFT\n(s)", "Time\n(s)", "Mem\n(GB)"]
+    for heading in headings:
+        table.add_column(heading, justify="right", no_wrap=True)
     for s in summaries:
         cells = [
+            "[yellow]★[/]" if s.on_frontier else "",
             s.model,
             s.quant or "-",
-            f"{s.pass_rate:.0%} ({s.passed}/{s.total})",
+            f"{s.pass_rate:.0%}",
+            _fmt(s.correct_per_min, ".0f" if (s.correct_per_min or 0) >= 10 else ".1f"),
             _fmt(s.median_tokens_per_s, ".1f"),
+            _fmt(s.median_ttft_s, ".2f"),
             _fmt(s.median_latency_s, ".2f"),
-            _fmt(s.load_s, ".2f"),
+            _fmt(s.memory_bytes / 1e9 if s.memory_bytes else None, ".1f"),
         ]
-        if show_errors:
-            cells.append(str(s.errors))
         table.add_row(*cells)
     return table

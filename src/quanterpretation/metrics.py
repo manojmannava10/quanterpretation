@@ -1,13 +1,11 @@
-"""Aggregate raw results into per-model numbers.
-
-M1: pass rate and median timings. M2 adds correct-answers-per-minute, consistency and the
-Pareto frontier.
-"""
+"""Aggregate raw results into per-model numbers, and find the Pareto frontier."""
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
-from statistics import median
+from statistics import mean, median
 
 from quanterpretation.store import ResultRow
 
@@ -20,45 +18,120 @@ class ModelSummary:
     total: int
     passed: int
     errors: int
+    reused: int
     median_tokens_per_s: float | None
+    median_ttft_s: float | None
     median_latency_s: float | None  # end-to-end seconds per test
-    load_s: float | None  # measured during warm-up
+    median_load_s: float | None  # measured during warm-ups
+    memory_bytes: int | None
+    correct_per_min: float | None
+    consistency: float | None  # share of repeated tests whose verdict never changed
+    flaky_tests: tuple[str, ...]
+    category_pass_rates: dict[str, float]
+    on_frontier: bool
 
     @property
     def pass_rate(self) -> float:
         return self.passed / self.total if self.total else 0.0
 
 
-def _median(values: list[float]) -> float | None:
-    return median(values) if values else None
+@dataclass(frozen=True)
+class Point:
+    name: str
+    latency_s: float  # lower is better
+    pass_rate: float  # higher is better
 
 
-def summarise(
-    rows: list[ResultRow], load_times: dict[str, float | None] | None = None
-) -> list[ModelSummary]:
-    """One summary per model, in the order models first appear in `rows`.
+def pareto_frontier(points: Sequence[Point]) -> set[str]:
+    """Names of the points that no other point dominates.
 
-    Timing medians use only successful generations; errored rows count as failures.
+    A point is dominated if another is at least as good on both axes and strictly better on
+    one. Two identical points don't dominate each other, so both stay.
     """
-    load_times = load_times or {}
-    by_model: dict[str, list[ResultRow]] = {}
-    for row in rows:
-        by_model.setdefault(row.model, []).append(row)
 
-    summaries = []
-    for model, group in by_model.items():
-        ok = [r for r in group if r.error is None]
-        summaries.append(
-            ModelSummary(
-                model=model,
-                quant=group[0].quant,
-                param_size=group[0].param_size,
-                total=len(group),
-                passed=sum(r.passed for r in group),
-                errors=len(group) - len(ok),
-                median_tokens_per_s=_median([r.tokens_per_s for r in ok if r.tokens_per_s]),
-                median_latency_s=_median([r.total_s for r in ok if r.total_s is not None]),
-                load_s=load_times.get(model),
-            )
-        )
-    return summaries
+    def dominates(a: Point, b: Point) -> bool:
+        as_good = a.latency_s <= b.latency_s and a.pass_rate >= b.pass_rate
+        better = a.latency_s < b.latency_s or a.pass_rate > b.pass_rate
+        return as_good and better
+
+    return {p.name for p in points if not any(dominates(q, p) for q in points)}
+
+
+def correct_per_minute(rows: Sequence[ResultRow]) -> float | None:
+    """pass_rate x (60 / mean seconds per test).
+
+    Uses the mean, and includes failed generations, because time lost to a timeout is real.
+    """
+    times = [r.total_s for r in rows if r.total_s is not None]
+    if not times or mean(times) <= 0:
+        return None
+    return sum(r.passed for r in rows) / len(rows) * 60 / mean(times)
+
+
+def summarise(rows: Sequence[ResultRow]) -> list[ModelSummary]:
+    """One summary per model, in the order models first appear in `rows`."""
+    by_model: dict[str, list[ResultRow]] = defaultdict(list)
+    for row in rows:
+        by_model[row.model].append(row)
+
+    # A model that got nothing right may be fast, but it's never a sensible choice.
+    frontier = pareto_frontier(
+        [
+            Point(model, latency, _pass_rate(group))
+            for model, group in by_model.items()
+            if (latency := _median_latency(group)) is not None and _pass_rate(group) > 0
+        ]
+    )
+    return [_summarise_model(m, group, m in frontier) for m, group in by_model.items()]
+
+
+def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> ModelSummary:
+    ok = [r for r in rows if r.error is None]
+    consistency, flaky = _consistency(rows)
+    categories: dict[str, list[ResultRow]] = defaultdict(list)
+    for r in rows:
+        categories[r.category].append(r)
+    return ModelSummary(
+        model=model,
+        quant=rows[0].quant,
+        param_size=rows[0].param_size,
+        total=len(rows),
+        passed=sum(r.passed for r in rows),
+        errors=len(rows) - len(ok),
+        reused=sum(r.reused for r in rows),
+        median_tokens_per_s=_median([r.tokens_per_s for r in ok if r.tokens_per_s]),
+        median_ttft_s=_median([r.ttft_s for r in ok]),
+        median_latency_s=_median_latency(rows),
+        median_load_s=_median([r.load_s for r in rows]),
+        memory_bytes=max((r.memory_bytes for r in ok if r.memory_bytes), default=None),
+        correct_per_min=correct_per_minute(rows),
+        consistency=consistency,
+        flaky_tests=flaky,
+        category_pass_rates={c: _pass_rate(group) for c, group in categories.items()},
+        on_frontier=on_frontier,
+    )
+
+
+def _consistency(rows: list[ResultRow]) -> tuple[float | None, tuple[str, ...]]:
+    """(share of tests with a stable verdict, the flaky ones). None if nothing was repeated."""
+    verdicts: dict[str, list[bool]] = defaultdict(list)
+    for r in rows:
+        verdicts[r.test_id].append(r.passed)
+    repeated = {test_id: v for test_id, v in verdicts.items() if len(v) > 1}
+    if not repeated:
+        return None, ()
+    flaky = tuple(test_id for test_id, v in repeated.items() if len(set(v)) > 1)
+    return 1 - len(flaky) / len(repeated), flaky
+
+
+def _pass_rate(rows: Sequence[ResultRow]) -> float:
+    return sum(r.passed for r in rows) / len(rows)
+
+
+def _median_latency(rows: Sequence[ResultRow]) -> float | None:
+    return _median([r.total_s for r in rows if r.error is None])
+
+
+def _median(values: Sequence[float | None]) -> float | None:
+    present = [v for v in values if v is not None]
+    return median(present) if present else None

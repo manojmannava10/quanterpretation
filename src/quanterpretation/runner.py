@@ -1,17 +1,28 @@
 """Run every test against every model, one model in memory at a time.
 
-For each model: warm up (so load time doesn't pollute timings), run tests x repeats,
-write each result to the store immediately, then unload before the next model.
+Repeats run in rounds: every test once, then every test again. The model is reloaded and
+warmed up before each round, because Ollama remembers recent prompts and would otherwise
+answer repeats 2, 3, ... from a head start that real use doesn't get. Within a round, tests
+are grouped by num_ctx, since changing it makes Ollama reload the model mid-round.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
-from quanterpretation.backends.base import Backend, BackendError, BackendUnavailable, ModelInfo
+from quanterpretation.backends.base import (
+    Backend,
+    BackendError,
+    BackendUnavailable,
+    GenerationResult,
+    ModelInfo,
+)
 from quanterpretation.config import Settings, Suite, SuiteTest
 from quanterpretation.scorers import score_output
 from quanterpretation.store import ResultRow, Store
@@ -28,15 +39,20 @@ class ProgressEvent:
     repeat: int | None = None
     passed: bool | None = None
     message: str | None = None
+    reused: bool = False
 
 
 Listener = Callable[[ProgressEvent], None]
 
 
-@dataclass
-class RunOutcome:
-    run_id: str
-    load_times: dict[str, float | None]
+@dataclass(frozen=True)
+class _Job:
+    """One generation: a test, its settings, and which repeat this is."""
+
+    test: SuiteTest
+    settings: Settings
+    repeat: int
+    settings_hash: str
 
 
 def _repeats(settings: Settings, override: int | None) -> int:
@@ -55,49 +71,114 @@ def run_suite(
     store: Store,
     *,
     suite_hash: str,
+    env: dict[str, Any] | None = None,
     repeats: int | None = None,
+    use_cache: bool = True,
     listener: Listener | None = None,
-) -> RunOutcome:
+) -> str:
+    """Run the suite and return the run id. Results are in the store."""
     emit = listener or (lambda _event: None)
+    env = {**(env or {}), "backend_version": backend.version(), "backend_url": backend.base_url}
     run_id = store.create_run(
         suite_name=suite.suite,
         suite_hash=suite_hash,
         backend=backend.name,
-        env={},  # environment capture arrives in M2
+        env=env,
         settings={
             "defaults": suite.defaults.model_dump(),
             "repeats_override": repeats,
+            "use_cache": use_cache,
             "models": [m.name for m in models],
         },
     )
 
-    load_times: dict[str, float | None] = {}
     for model in models:
-        load_times[model.name] = _warm_up(backend, model, suite.defaults, emit)
-        try:
-            for test in suite.tests:
-                settings = suite.settings_for(test)
-                for repeat in range(1, _repeats(settings, repeats) + 1):
-                    row = _run_one(backend, run_id, model, test, settings, repeat)
-                    store.add_result(row)
-                    emit(
-                        ProgressEvent("result", model.name, test.id, repeat, row.passed, row.error)
-                    )
-        finally:
-            _unload(backend, model, emit)
-    return RunOutcome(run_id=run_id, load_times=load_times)
+        pending = []
+        for job in _jobs(suite, backend, model, env, repeats):
+            earlier = (
+                store.find_reusable(model.name, job.test.id, job.repeat, job.settings_hash)
+                if use_cache
+                else None
+            )
+            if earlier is None:
+                pending.append(job)
+            else:
+                _record(store, _reuse(earlier, run_id, job), emit)
+        if pending:
+            _run_model(backend, run_id, model, pending, suite.defaults, store, emit)
+    return run_id
+
+
+def _jobs(
+    suite: Suite, backend: Backend, model: ModelInfo, env: dict[str, Any], repeats: int | None
+) -> list[_Job]:
+    """All generations for a model, in the order they should run."""
+    jobs = []
+    for test in suite.tests:
+        settings = suite.settings_for(test)
+        key = _settings_hash(backend, model, test, settings, env)
+        for repeat in range(1, _repeats(settings, repeats) + 1):
+            jobs.append(_Job(test, settings, repeat, key))
+    # sorted() is stable, so tests keep the suite's order within each group.
+    return sorted(jobs, key=lambda j: (j.repeat, j.settings.num_ctx))
+
+
+def _settings_hash(
+    backend: Backend, model: ModelInfo, test: SuiteTest, settings: Settings, env: dict[str, Any]
+) -> str:
+    """Identify a generation by everything that can change its output or its speed.
+
+    The check isn't included: reused answers are scored again, so editing a check
+    takes effect without generating anything.
+    """
+    options = dataclasses.asdict(settings.gen_options())
+    del options["timeout_s"]
+    key = {
+        "backend": backend.name,
+        "backend_url": backend.base_url,
+        "backend_version": env.get("backend_version"),
+        "cpu": env.get("cpu"),
+        "gpu": env.get("gpu"),
+        "model": model.name,
+        "digest": model.digest,
+        "prompt": test.prompt,
+        "system": settings.system,
+        "options": options,
+    }
+    return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+
+
+def _run_model(
+    backend: Backend,
+    run_id: str,
+    model: ModelInfo,
+    jobs: list[_Job],
+    defaults: Settings,
+    store: Store,
+    emit: Listener,
+) -> None:
+    loaded_for: tuple[int, int] | None = None
+    load_s: float | None = None
+    try:
+        for job in jobs:
+            group = (job.repeat, job.settings.num_ctx)
+            if group != loaded_for:
+                _unload(backend, model, emit)
+                load_s = _warm_up(backend, model, defaults, job.settings.num_ctx, emit)
+                loaded_for = group
+            _record(store, _run_one(backend, run_id, model, job, load_s), emit)
+    finally:
+        _unload(backend, model, emit)
 
 
 def _warm_up(
-    backend: Backend, model: ModelInfo, defaults: Settings, emit: Listener
+    backend: Backend, model: ModelInfo, defaults: Settings, num_ctx: int, emit: Listener
 ) -> float | None:
-    """Send one throwaway request so the model is loaded before timing starts.
-
-    Uses the suite's num_ctx: Ollama reloads the model if num_ctx changes, which would
-    put load time back into the first timed test.
-    """
+    """Send one throwaway request so load time stays out of the results. Returns load time."""
     emit(ProgressEvent("warmup", model.name))
-    options = dataclasses.replace(defaults.gen_options(), max_tokens=WARMUP_MAX_TOKENS)
+    options = dataclasses.replace(
+        defaults.gen_options(), max_tokens=WARMUP_MAX_TOKENS, num_ctx=num_ctx
+    )
     try:
         result = backend.generate(model.name, WARMUP_PROMPT, defaults.system, options)
     except BackendUnavailable:
@@ -105,60 +186,84 @@ def _warm_up(
     except BackendError as e:
         emit(ProgressEvent("warning", model.name, message=f"warm-up failed: {e}"))
         return None
-    return result.load_s if result.load_s is not None else result.total_s
+    return result.load_s
 
 
 def _run_one(
-    backend: Backend,
-    run_id: str,
-    model: ModelInfo,
-    test: SuiteTest,
-    settings: Settings,
-    repeat: int,
+    backend: Backend, run_id: str, model: ModelInfo, job: _Job, load_s: float | None
 ) -> ResultRow:
-    base = {
-        "run_id": run_id,
-        "model": model.name,
-        "quant": model.quantization_level,
-        "param_size": model.parameter_size,
-        "test_id": test.id,
-        "category": test.category,
-        "repeat": repeat,
-        "scorer": test.check.type,
-    }
+    gen: GenerationResult | None = None
+    error: str | None = None
+    start = time.perf_counter()
     try:
-        gen = backend.generate(model.name, test.prompt, settings.system, settings.gen_options())
+        gen = backend.generate(
+            model.name, job.test.prompt, job.settings.system, job.settings.gen_options()
+        )
     except BackendUnavailable:
         raise
     except BackendError as e:
-        return ResultRow(
-            **base,
-            passed=False,
-            score=0.0,
-            detail="generation failed",
-            output=None,
-            prompt_tokens=None,
-            output_tokens=None,
-            ttft_s=None,
-            total_s=None,
-            tokens_per_s=None,
-            memory_bytes=None,
-            error=str(e),
+        error = str(e)
+    elapsed = time.perf_counter() - start
+
+    row = ResultRow(
+        run_id=run_id,
+        model=model.name,
+        quant=model.quantization_level,
+        param_size=model.parameter_size,
+        test_id=job.test.id,
+        category=job.test.category,
+        repeat=job.repeat,
+        passed=False,
+        score=0.0,
+        detail="generation failed",
+        scorer=job.test.check.type,
+        output=None,
+        prompt_tokens=None,
+        output_tokens=None,
+        ttft_s=None,
+        total_s=elapsed,
+        tokens_per_s=None,
+        memory_bytes=None,
+        error=error,
+        load_s=load_s,
+        settings_hash=job.settings_hash,
+    )
+    if gen is None:
+        return row
+    row.output = gen.text
+    row.prompt_tokens = gen.prompt_tokens
+    row.output_tokens = gen.output_tokens
+    row.ttft_s = gen.ttft_s
+    row.total_s = gen.total_s
+    row.tokens_per_s = gen.tokens_per_s
+    row.memory_bytes = gen.memory_bytes
+    row.cached_prompt_tokens = gen.cached_prompt_tokens
+    _score(row, job)
+    return row
+
+
+def _reuse(earlier: ResultRow, run_id: str, job: _Job) -> ResultRow:
+    """Copy an earlier result into this run, scored with the suite's current check."""
+    row = dataclasses.replace(earlier, run_id=run_id, category=job.test.category, reused=True)
+    _score(row, job)
+    return row
+
+
+def _score(row: ResultRow, job: _Job) -> None:
+    verdict = score_output(row.output or "", job.test.check)
+    row.passed, row.score, row.detail = verdict.passed, verdict.score, verdict.detail
+    row.scorer = job.test.check.type
+    limit = job.settings.max_tokens
+    if not row.passed and (row.output_tokens or 0) >= limit:
+        row.detail += f" [answer cut off at max_tokens={limit}]"
+
+
+def _record(store: Store, row: ResultRow, emit: Listener) -> None:
+    store.add_result(row)
+    emit(
+        ProgressEvent(
+            "result", row.model, row.test_id, row.repeat, row.passed, row.error, row.reused
         )
-    verdict = score_output(gen.text, test.check)
-    return ResultRow(
-        **base,
-        passed=verdict.passed,
-        score=verdict.score,
-        detail=verdict.detail,
-        output=gen.text,
-        prompt_tokens=gen.prompt_tokens,
-        output_tokens=gen.output_tokens,
-        ttft_s=gen.ttft_s,
-        total_s=gen.total_s,
-        tokens_per_s=gen.tokens_per_s,
-        memory_bytes=gen.memory_bytes,
-        error=None,
     )
 
 

@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import jsonschema
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -19,7 +20,7 @@ PositiveFloat = Annotated[float, Field(gt=0)]
 Temperature = Annotated[float, Field(ge=0)]
 
 # Check types defined in the spec but not implemented yet, so we can say so clearly.
-PLANNED_CHECK_TYPES = {"json_schema", "python_tests", "llm_judge"}
+PLANNED_CHECK_TYPES = {"llm_judge"}
 
 _REGEX_FLAGS = {
     "i": re.IGNORECASE,
@@ -121,7 +122,42 @@ class RegexCheck(_Strict):
         return re.compile(self.pattern, flags)
 
 
-CheckConfig = Annotated[ExactCheck | RegexCheck, Field(discriminator="type")]
+class JsonSchemaCheck(_Strict):
+    type: Literal["json_schema"]
+    extract: bool = False  # pull the JSON out of ``` fences or surrounding prose first
+    # `schema` is a pydantic method name, so the attribute needs another name.
+    json_schema: dict[str, Any] = Field(alias="schema")
+
+    @field_validator("json_schema")
+    @classmethod
+    def _valid_schema(cls, v: dict[str, Any]) -> dict[str, Any]:
+        try:
+            jsonschema.validators.validator_for(v).check_schema(v)
+        except jsonschema.SchemaError as e:
+            where = f" (at {e.json_path})" if e.path else ""
+            raise ValueError(f"not a valid JSON Schema{where}: {e.message}") from e
+        return v
+
+
+class PythonTestsCheck(_Strict):
+    type: Literal["python_tests"]
+    tests: Annotated[str, Field(min_length=1)]  # asserts, run after the model's code
+    timeout_s: PositiveFloat = 10.0
+
+    @field_validator("tests")
+    @classmethod
+    def _compiles(cls, v: str) -> str:
+        try:
+            compile(v, "tests", "exec")
+        except (SyntaxError, ValueError) as e:
+            raise ValueError(f"the test code isn't valid Python: {e}") from e
+        return v
+
+
+CheckConfig = Annotated[
+    ExactCheck | RegexCheck | JsonSchemaCheck | PythonTestsCheck, Field(discriminator="type")
+]
+CHECK_TYPES = ("exact", "regex", "json_schema", "python_tests")
 
 
 # --- settings, tests, suite -----------------------------------------------------------
@@ -171,7 +207,7 @@ class SuiteTest(_Strict):
         if isinstance(v, dict) and v.get("type") in PLANNED_CHECK_TYPES:
             raise ValueError(
                 f"check type '{v['type']}' isn't supported yet (planned for a later milestone). "
-                "Supported now: exact, regex"
+                f"Supported now: {', '.join(CHECK_TYPES)}"
             )
         return v
 
@@ -229,7 +265,7 @@ def _format_errors(path: Path, data: dict[str, Any], exc: ValidationError) -> st
             where = f"test '{test_id}' (tests[{idx}])" if test_id else f"tests[{idx}]"
             loc = loc[2:]
             # Pydantic puts the discriminator tag in the path (check.regex.pattern); drop it.
-            if len(loc) >= 2 and loc[0] == "check" and loc[1] in ("exact", "regex"):
+            if len(loc) >= 2 and loc[0] == "check" and loc[1] in CHECK_TYPES:
                 del loc[1]
         field = ".".join(str(p) for p in loc) or "(whole entry)"
         msg = err["msg"].removeprefix("Value error, ")

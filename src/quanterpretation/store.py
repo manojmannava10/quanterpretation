@@ -49,6 +49,15 @@ CREATE TABLE IF NOT EXISTS results (
 CREATE INDEX IF NOT EXISTS idx_results_run ON results(run_id);
 """
 
+# Added after the first release. Older databases get them on open, so no results are lost.
+_ADDED_RESULT_COLUMNS = {
+    "cached_prompt_tokens": "INTEGER",
+    "load_s": "REAL",
+    "settings_hash": "TEXT",
+    "reused": "INTEGER NOT NULL DEFAULT 0",
+}
+_REUSE_INDEX = "CREATE INDEX IF NOT EXISTS idx_results_reuse ON results(settings_hash, test_id)"
+
 
 @dataclass
 class ResultRow:
@@ -71,9 +80,20 @@ class ResultRow:
     tokens_per_s: float | None
     memory_bytes: int | None
     error: str | None
+    cached_prompt_tokens: int | None = None  # prompt tokens the backend already remembered
+    load_s: float | None = None  # model load time measured in the warm-up before this result
+    settings_hash: str | None = None  # everything that affects the output or its timing
+    reused: bool = False  # copied from an earlier run instead of generated in this one
 
 
 _RESULT_COLUMNS = [f.name for f in fields(ResultRow)]
+
+
+def _to_row(record: sqlite3.Row) -> ResultRow:
+    values = dict(record)
+    values["passed"] = bool(values["passed"])
+    values["reused"] = bool(values["reused"])
+    return ResultRow(**values)
 
 
 class Store:
@@ -82,12 +102,21 @@ class Store:
         try:
             self.conn = sqlite3.connect(path)
             self.conn.executescript(SCHEMA)
+            self._add_missing_columns()
         except sqlite3.Error as e:
             raise RuntimeError(
                 f"Can't open results database {path}: {e}. Check the folder exists and is "
                 "writable, or pass a different --db path."
             ) from e
         self.conn.row_factory = sqlite3.Row
+
+    def _add_missing_columns(self) -> None:
+        present = {row[1] for row in self.conn.execute("PRAGMA table_info(results)")}
+        for name, sql_type in _ADDED_RESULT_COLUMNS.items():
+            if name not in present:
+                self.conn.execute(f"ALTER TABLE results ADD COLUMN {name} {sql_type}")
+        self.conn.execute(_REUSE_INDEX)
+        self.conn.commit()
 
     def create_run(
         self,
@@ -121,6 +150,7 @@ class Store:
         params = ", ".join(f":{c}" for c in _RESULT_COLUMNS)
         values = asdict(row)
         values["passed"] = int(row.passed)
+        values["reused"] = int(row.reused)
         self.conn.execute(f"INSERT INTO results ({cols}) VALUES ({params})", values)
         self.conn.commit()
 
@@ -129,12 +159,19 @@ class Store:
             f"SELECT {', '.join(_RESULT_COLUMNS)} FROM results WHERE run_id = ? ORDER BY id",
             (run_id,),
         )
-        rows = []
-        for r in cur.fetchall():
-            values = dict(r)
-            values["passed"] = bool(values["passed"])
-            rows.append(ResultRow(**values))
-        return rows
+        return [_to_row(r) for r in cur.fetchall()]
+
+    def find_reusable(
+        self, model: str, test_id: str, repeat: int, settings_hash: str
+    ) -> ResultRow | None:
+        """The newest successful result for exactly this generation, from any run."""
+        record = self.conn.execute(
+            f"SELECT {', '.join(_RESULT_COLUMNS)} FROM results WHERE settings_hash = ? "
+            "AND test_id = ? AND model = ? AND repeat = ? AND error IS NULL "
+            "ORDER BY id DESC LIMIT 1",
+            (settings_hash, test_id, model, repeat),
+        ).fetchone()
+        return _to_row(record) if record else None
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         row = self.conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()

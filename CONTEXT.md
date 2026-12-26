@@ -265,6 +265,7 @@ Per **model** (aggregated over tests × repeats):
 ## 9. Measurement rules (correctness matters most here)
 
 1. **Warm-up:** before timing a model, send one throwaway request so load time doesn't pollute results. Record load time separately.
+   - **Fresh model per repeat round:** run repeats in rounds (every test once, then every test again) and reload the model before each round. Ollama remembers recent prompts, even with other prompts in between, so later repeats would otherwise be unrealistically fast. Within a round, group tests by `num_ctx`, because changing it reloads the model.
 2. **One model loaded at a time:** unload the previous model before switching so memory and speed numbers are clean.
 3. **Determinism:** default to `temperature: 0` and a fixed `seed`, but still run `repeats` times. Local inference isn't fully deterministic.
 4. **Use medians**, not means, for timing. Show min/max or the interquartile range in the report.
@@ -284,10 +285,11 @@ results(id INTEGER PK, run_id TEXT, model TEXT, quant TEXT, param_size TEXT,
         passed INTEGER, score REAL, detail TEXT, scorer TEXT,
         output TEXT, prompt_tokens INTEGER, output_tokens INTEGER,
         ttft_s REAL, total_s REAL, tokens_per_s REAL, memory_bytes INTEGER,
-        error TEXT)
+        error TEXT, cached_prompt_tokens INTEGER, load_s REAL,
+        settings_hash TEXT, reused INTEGER)
 ```
 
-Default location: `./quanterpretation.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed.
+Default location: `./quanterpretation.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed. The settings hash covers everything that affects the output or its speed: prompt, system prompt, options, model digest, backend version and URL, CPU and GPU. Reused results are copied into the new run, marked `reused`, and scored again with the current check. Failed generations are always retried.
 
 ---
 

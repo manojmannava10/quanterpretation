@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +21,7 @@ TAGS = {
             "name": "tiny:q4",
             "model": "tiny:q4",
             "size": 1_000_000_000,
+            "digest": "aaa",
             "details": {
                 "family": "llama",
                 "parameter_size": "1B",
@@ -30,6 +32,7 @@ TAGS = {
             "name": "tiny:q8",
             "model": "tiny:q8",
             "size": 2_000_000_000,
+            "digest": "bbb",
             "details": {
                 "family": "llama",
                 "parameter_size": "1B",
@@ -41,7 +44,7 @@ TAGS = {
 
 
 def chat_response(content: str, *, eval_count: int = 10, eval_ns: int = 500_000_000) -> dict:
-    """A non-streaming /api/chat body shaped like Ollama's (durations in nanoseconds)."""
+    """The final /api/chat chunk shaped like Ollama's (durations in nanoseconds)."""
     return {
         "model": "tiny:q4",
         "message": {"role": "assistant", "content": content},
@@ -50,10 +53,21 @@ def chat_response(content: str, *, eval_count: int = 10, eval_ns: int = 500_000_
         "total_duration": 900_000_000,
         "load_duration": 250_000_000,
         "prompt_eval_count": 20,
+        "prompt_eval_cached_count": 5,
         "prompt_eval_duration": 100_000_000,
         "eval_count": eval_count,
         "eval_duration": eval_ns,
     }
+
+
+def chat_stream(content: str, **kwargs: int) -> httpx.Response:
+    """A streamed answer: one chunk per word, then an empty final chunk with the counters."""
+    chunks = [
+        {"message": {"role": "assistant", "content": part}, "done": False}
+        for part in re.findall(r"\s*\S+\s*?|\s+$", content)
+    ]
+    lines = [json.dumps(c) for c in [*chunks, chat_response("", **kwargs)]]
+    return httpx.Response(200, text="\n".join(lines) + "\n")
 
 
 class FakeOllama:
@@ -62,7 +76,10 @@ class FakeOllama:
     def __init__(self, mock: respx.MockRouter) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.answer: Callable[[str, str], str] = lambda model, prompt: "ok"
+        self.loaded: str | None = None
         mock.get(f"{OLLAMA}/api/tags").respond(json=TAGS)
+        mock.get(f"{OLLAMA}/api/version").respond(json={"version": "9.9.9"})
+        mock.get(f"{OLLAMA}/api/ps").mock(side_effect=self._ps)
         mock.post(f"{OLLAMA}/api/chat").mock(side_effect=self._chat)
         mock.post(f"{OLLAMA}/api/generate").mock(side_effect=self._generate)
 
@@ -70,11 +87,23 @@ class FakeOllama:
         body = json.loads(request.content)
         self.calls.append(("chat", body))
         prompt = body["messages"][-1]["content"]
-        return httpx.Response(200, json=chat_response(self.answer(body["model"], prompt)))
+        self.loaded = body["model"]
+        return chat_stream(self.answer(body["model"], prompt))
+
+    def _ps(self, request: httpx.Request) -> httpx.Response:
+        models = [{"name": self.loaded, "size": 3_000_000_000}] if self.loaded else []
+        return httpx.Response(200, json={"models": models})
+
+    def prompts(self) -> list[str]:
+        """What the server saw, in order: prompts, and "<unload>"."""
+        return [
+            b["messages"][-1]["content"] if kind == "chat" else "<unload>" for kind, b in self.calls
+        ]
 
     def _generate(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         self.calls.append(("generate", body))
+        self.loaded = None
         return httpx.Response(200, json={"model": body["model"], "done": True})
 
 

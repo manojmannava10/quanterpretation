@@ -5,7 +5,10 @@ Ollama reports all durations in nanoseconds.
 
 from __future__ import annotations
 
+import json
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -21,6 +24,8 @@ from quanterpretation.backends.base import (
 DEFAULT_URL = "http://localhost:11434"
 _NS_PER_S = 1_000_000_000
 _CONNECT_TIMEOUT_S = 5.0
+_UNLOAD_TIMEOUT_S = 15.0
+_UNLOAD_POLL_S = 0.05
 
 
 class OllamaBackend:
@@ -34,6 +39,9 @@ class OllamaBackend:
 
     # --- public API -------------------------------------------------------------------
 
+    def version(self) -> str | None:
+        return self._request("GET", "/api/version").get("version")
+
     def list_models(self) -> list[ModelInfo]:
         data = self._request("GET", "/api/tags")
         models = []
@@ -46,6 +54,7 @@ class OllamaBackend:
                     family=details.get("family") or None,
                     parameter_size=details.get("parameter_size") or None,
                     quantization_level=details.get("quantization_level") or None,
+                    digest=m.get("digest") or None,
                 )
             )
         return sorted(models, key=lambda mi: mi.name)
@@ -60,7 +69,7 @@ class OllamaBackend:
         payload = {
             "model": model,
             "messages": messages,
-            "stream": False,
+            "stream": True,
             "options": {
                 "temperature": options.temperature,
                 "seed": options.seed,
@@ -69,31 +78,99 @@ class OllamaBackend:
             },
         }
         start = time.perf_counter()
-        data = self._request(
-            "POST", "/api/chat", json=payload, timeout=options.timeout_s, model=model
-        )
+        ttft_s: float | None = None
+        parts: list[str] = []
+        final: dict[str, Any] | None = None
+        for chunk in self._stream_chat(payload, options.timeout_s, model):
+            content = (chunk.get("message") or {}).get("content") or ""
+            if content:
+                if ttft_s is None:
+                    ttft_s = time.perf_counter() - start
+                parts.append(content)
+            if chunk.get("done"):
+                final = chunk
         total_s = time.perf_counter() - start
+        if final is None:
+            raise BackendError(
+                "Ollama stopped in the middle of an answer. Check the `ollama serve` log; "
+                "the model may have run out of memory."
+            )
 
-        output_tokens = int(data.get("eval_count") or 0)
-        eval_ns = data.get("eval_duration") or 0
-        load_ns = data.get("load_duration")
+        output_tokens = int(final.get("eval_count") or 0)
+        eval_ns = final.get("eval_duration") or 0
+        load_ns = final.get("load_duration")
         return GenerationResult(
-            text=(data.get("message") or {}).get("content", ""),
-            prompt_tokens=int(data.get("prompt_eval_count") or 0),
+            text="".join(parts),
+            prompt_tokens=int(final.get("prompt_eval_count") or 0),
             output_tokens=output_tokens,
-            ttft_s=None,  # needs streaming; M2
+            ttft_s=ttft_s,
             total_s=total_s,
             load_s=load_ns / _NS_PER_S if load_ns is not None else None,
             tokens_per_s=output_tokens / (eval_ns / _NS_PER_S) if eval_ns else 0.0,
-            memory_bytes=None,  # from /api/ps; M2
-            raw=data,
+            memory_bytes=self._memory_bytes(model),  # asked after the clock has stopped
+            cached_prompt_tokens=final.get("prompt_eval_cached_count"),
+            raw=final,
         )
 
     def unload(self, model: str) -> None:
+        """Evict the model and wait until it's really gone (this also clears its prompt cache)."""
         # An empty request with keep_alive=0 tells Ollama to evict the model from memory.
         self._request("POST", "/api/generate", json={"model": model, "keep_alive": 0}, model=model)
+        deadline = time.monotonic() + _UNLOAD_TIMEOUT_S
+        while self._loaded(model) is not None:
+            if time.monotonic() > deadline:
+                raise BackendError(
+                    f"{model} is still in memory after {_UNLOAD_TIMEOUT_S:g}s. Is another program "
+                    "using it? Close it, or restart Ollama."
+                )
+            time.sleep(_UNLOAD_POLL_S)
 
     # --- internals --------------------------------------------------------------------
+
+    def _loaded(self, model: str) -> dict[str, Any] | None:
+        for m in self._request("GET", "/api/ps").get("models") or []:
+            if model in (m.get("name"), m.get("model")):
+                return m
+        return None
+
+    def _memory_bytes(self, model: str) -> int | None:
+        """Total footprint (weights + context), whether it sits in GPU or CPU memory."""
+        try:
+            return (self._loaded(model) or {}).get("size")
+        except BackendError:
+            return None  # a missing memory figure shouldn't throw away a good answer
+
+    def _stream_chat(
+        self, payload: dict[str, Any], timeout_s: float, model: str
+    ) -> Iterator[dict[str, Any]]:
+        """Yield /api/chat chunks (one JSON object per line).
+
+        httpx's timeout only limits the gap between chunks, so the total is checked here too.
+        """
+        path = "/api/chat"
+        deadline = time.monotonic() + timeout_s
+        timeout = httpx.Timeout(timeout_s, connect=_CONNECT_TIMEOUT_S)
+        with (
+            self._translate_errors(path, timeout_s),
+            self._client.stream("POST", path, json=payload, timeout=timeout) as resp,
+        ):
+            if resp.is_error:
+                resp.read()
+                raise self._status_error(resp, path, model)
+            for line in resp.iter_lines():
+                if time.monotonic() > deadline:
+                    raise _timeout_error(path, timeout_s)
+                if not line.strip():
+                    continue
+                try:
+                    chunk = json.loads(line)
+                except ValueError as e:
+                    raise BackendError(
+                        f"Ollama returned non-JSON for {path}: {line[:200]!r}"
+                    ) from e
+                if chunk.get("error"):
+                    raise BackendError(f"Ollama failed while answering: {chunk['error']}")
+                yield chunk
 
     def _request(
         self,
@@ -107,34 +184,46 @@ class OllamaBackend:
         kwargs: dict[str, Any] = {"json": json}
         if timeout is not None:
             kwargs["timeout"] = httpx.Timeout(timeout, connect=_CONNECT_TIMEOUT_S)
-        try:
+        with self._translate_errors(path, timeout):
             resp = self._client.request(method, path, **kwargs)
+        if resp.is_error:
+            raise self._status_error(resp, path, model)
+        try:
+            return resp.json()
+        except ValueError as e:
+            raise BackendError(f"Ollama returned non-JSON for {path}: {resp.text[:200]!r}") from e
+
+    @contextmanager
+    def _translate_errors(self, path: str, timeout: float | None) -> Iterator[None]:
+        """Turn httpx errors into messages that say how to fix the problem."""
+        try:
+            yield
         except httpx.ConnectError as e:
             raise BackendUnavailable(
                 f"Ollama not reachable at {self.base_url}. Is `ollama serve` running? "
                 "(Install from https://ollama.com/download, or pass --url if it runs elsewhere.)"
             ) from e
         except httpx.TimeoutException as e:
-            limit = f" within {timeout:g}s" if timeout is not None else ""
-            raise BackendError(
-                f"Ollama didn't answer {path}{limit}. Raise `timeout_s` in the suite, "
-                "or try a smaller model / lower num_ctx."
-            ) from e
+            raise _timeout_error(path, timeout) from e
         except httpx.HTTPError as e:
             raise BackendError(f"HTTP error talking to Ollama at {self.base_url}: {e}") from e
 
-        if resp.is_error:
-            error = _error_text(resp)
-            if resp.status_code == 404 and model:
-                raise BackendError(
-                    f"Ollama says: {error}. Pull the model with `ollama pull {model}`, "
-                    "or check the name with `quanterpretation models`."
-                )
-            raise BackendError(f"Ollama returned HTTP {resp.status_code} for {path}: {error}")
-        try:
-            return resp.json()
-        except ValueError as e:
-            raise BackendError(f"Ollama returned non-JSON for {path}: {resp.text[:200]!r}") from e
+    def _status_error(self, resp: httpx.Response, path: str, model: str | None) -> BackendError:
+        error = _error_text(resp)
+        if resp.status_code == 404 and model:
+            return BackendError(
+                f"Ollama says: {error}. Pull the model with `ollama pull {model}`, "
+                "or check the name with `quanterpretation models`."
+            )
+        return BackendError(f"Ollama returned HTTP {resp.status_code} for {path}: {error}")
+
+
+def _timeout_error(path: str, timeout: float | None) -> BackendError:
+    limit = f" within {timeout:g}s" if timeout is not None else ""
+    return BackendError(
+        f"Ollama didn't finish {path}{limit}. Raise `timeout_s` in the suite, "
+        "or try a smaller model / lower num_ctx."
+    )
 
 
 def _error_text(resp: httpx.Response) -> str:

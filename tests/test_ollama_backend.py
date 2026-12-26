@@ -1,13 +1,27 @@
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from quanterpretation.backends.base import BackendError, BackendUnavailable, GenOptions
 from quanterpretation.backends.ollama import OllamaBackend
-from tests.conftest import OLLAMA, chat_response
+from tests.conftest import OLLAMA, chat_response, chat_stream
+
+
+@pytest.fixture(autouse=True)
+def ps_route(respx_mock):
+    """generate() and unload() both ask /api/ps what's loaded."""
+    respx_mock.get(f"{OLLAMA}/api/ps").respond(json={"models": []})
+
+
+@pytest.fixture
+def respx_mock(respx_mock):
+    respx_mock._assert_all_called = False  # ps_route isn't needed by every test
+    return respx_mock
 
 
 def test_list_models_parses_details(fake_ollama):
@@ -26,27 +40,28 @@ def test_list_models_empty(respx_mock):
 
 
 def test_generate_sends_options_and_converts_nanoseconds(respx_mock):
-    route = respx_mock.post(f"{OLLAMA}/api/chat").respond(
-        json=chat_response("Canberra", eval_count=40, eval_ns=2_000_000_000)
+    route = respx_mock.post(f"{OLLAMA}/api/chat").mock(
+        return_value=chat_stream("Canberra it is", eval_count=40, eval_ns=2_000_000_000)
     )
     opts = GenOptions(temperature=0.0, seed=7, max_tokens=64, num_ctx=2048)
     result = OllamaBackend().generate("tiny:q4", "Capital?", "Be terse.", opts)
 
     body = json.loads(route.calls.last.request.content)
     assert body["model"] == "tiny:q4"
-    assert body["stream"] is False
+    assert body["stream"] is True
     assert body["messages"] == [
         {"role": "system", "content": "Be terse."},
         {"role": "user", "content": "Capital?"},
     ]
     assert body["options"] == {"temperature": 0.0, "seed": 7, "num_ctx": 2048, "num_predict": 64}
 
-    assert result.text == "Canberra"
+    assert result.text == "Canberra it is"  # chunks joined back together
     assert result.prompt_tokens == 20
     assert result.output_tokens == 40
     assert result.tokens_per_s == pytest.approx(20.0)  # 40 tokens / 2 s
     assert result.load_s == pytest.approx(0.25)
-    assert result.total_s >= 0
+    assert 0 <= result.ttft_s <= result.total_s
+    assert result.cached_prompt_tokens == 5
     assert result.raw["done_reason"] == "stop"
 
 
@@ -106,3 +121,92 @@ def test_server_error_includes_status_and_message(respx_mock):
     respx_mock.post(f"{OLLAMA}/api/chat").respond(500, json={"error": "out of memory"})
     with pytest.raises(BackendError, match=r"HTTP 500.*out of memory"):
         OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
+
+
+# --- streaming, memory, unload ----------------------------------------------------------
+
+
+def _fake_time(monkeypatch, **overrides) -> None:
+    """Replace the clock in our module only; httpx uses the real one."""
+    fake = SimpleNamespace(perf_counter=time.perf_counter, monotonic=time.monotonic)
+    vars(fake).update(overrides)
+    monkeypatch.setattr("quanterpretation.backends.ollama.time", fake)
+
+
+def _stream(*chunks: dict) -> httpx.Response:
+    return httpx.Response(200, text="".join(json.dumps(c) + "\n" for c in chunks))
+
+
+def test_ttft_is_the_first_chunk_with_text(respx_mock, monkeypatch):
+    # Thinking models send empty content first; that isn't an answer yet.
+    clock = iter([0.0, 5.0, 9.0])  # start, first text, end
+    _fake_time(monkeypatch, perf_counter=lambda: next(clock))
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(
+        return_value=_stream(
+            {"message": {"content": "", "thinking": "hmm"}, "done": False},
+            {"message": {"content": "42"}, "done": False},
+            chat_response(""),
+        )
+    )
+    result = OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
+    assert (result.text, result.ttft_s, result.total_s) == ("42", 5.0, 9.0)
+
+
+def test_error_in_the_middle_of_a_stream(respx_mock):
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(
+        return_value=_stream({"message": {"content": "4"}}, {"error": "model runner crashed"})
+    )
+    with pytest.raises(BackendError, match="model runner crashed"):
+        OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
+
+
+def test_stream_that_ends_early_is_an_error_not_a_short_answer(respx_mock):
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(
+        return_value=_stream({"message": {"content": "4"}, "done": False})
+    )
+    with pytest.raises(BackendError, match="stopped in the middle"):
+        OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
+
+
+def test_timeout_covers_the_whole_answer_not_just_gaps(respx_mock, monkeypatch):
+    clock = iter([0.0, 1.0, 2.0, 4.0])  # deadline is 3s; chunks keep arriving
+    _fake_time(monkeypatch, monotonic=lambda: next(clock))
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(
+        return_value=_stream(*[{"message": {"content": "a"}}] * 5)
+    )
+    with pytest.raises(BackendError, match=r"within 3s.*timeout_s"):
+        OllamaBackend().generate("tiny:q4", "x", None, GenOptions(timeout_s=3))
+
+
+def test_memory_comes_from_ps(respx_mock):
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(return_value=chat_stream("hi"))
+    respx_mock.get(f"{OLLAMA}/api/ps").respond(
+        json={"models": [{"name": "other", "size": 1}, {"name": "tiny:q4", "size": 2_500}]}
+    )
+    result = OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
+    assert result.memory_bytes == 2_500
+
+
+def test_missing_memory_figure_does_not_lose_the_answer(respx_mock):
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(return_value=chat_stream("hi"))
+    respx_mock.get(f"{OLLAMA}/api/ps").respond(500)
+    result = OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
+    assert (result.text, result.memory_bytes) == ("hi", None)
+
+
+def test_unload_waits_until_the_model_is_gone(respx_mock, monkeypatch):
+    monkeypatch.setattr("quanterpretation.backends.ollama._UNLOAD_POLL_S", 0)
+    respx_mock.post(f"{OLLAMA}/api/generate").respond(json={"done": True})
+    still = httpx.Response(200, json={"models": [{"name": "tiny:q4"}]})
+    gone = httpx.Response(200, json={"models": []})
+    ps = respx_mock.get(f"{OLLAMA}/api/ps").mock(side_effect=[still, still, gone])
+    OllamaBackend().unload("tiny:q4")
+    assert ps.call_count == 3
+
+
+def test_unload_gives_up_with_a_hint(respx_mock, monkeypatch):
+    monkeypatch.setattr("quanterpretation.backends.ollama._UNLOAD_TIMEOUT_S", -1)
+    respx_mock.post(f"{OLLAMA}/api/generate").respond(json={"done": True})
+    respx_mock.get(f"{OLLAMA}/api/ps").respond(json={"models": [{"name": "tiny:q4"}]})
+    with pytest.raises(BackendError, match="still in memory"):
+        OllamaBackend().unload("tiny:q4")

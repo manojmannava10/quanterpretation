@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
-from quanterpretation.config import ExactCheck, RegexCheck
+from quanterpretation.config import ExactCheck, JsonSchemaCheck, PythonTestsCheck, RegexCheck
 from quanterpretation.scorers import SCORERS, score_output
 from quanterpretation.scorers.exact import normalize_text
 
@@ -101,3 +103,125 @@ def test_scorer_exceptions_become_failures(monkeypatch):
     assert not result.passed
     assert result.score == 0.0
     assert "RuntimeError: boom" in result.detail
+
+
+# --- json_schema ----------------------------------------------------------------------
+
+PERSON = {
+    "type": "object",
+    "required": ["name", "age"],
+    "properties": {"name": {"type": "string"}, "age": {"type": "integer"}},
+}
+ANA = '{"name": "Ana", "age": 31}'
+
+
+def schema(extract=True, spec=PERSON) -> JsonSchemaCheck:
+    return JsonSchemaCheck(type="json_schema", extract=extract, schema=spec)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        ANA,
+        f"```json\n{ANA}\n```",
+        f"```\n{ANA}\n```",
+        f"Sure! Here you go:\n\n```json\n{ANA}\n```\nAnything else?",
+        f"Here is the JSON: {ANA} as you asked.",
+        f"As {{requested}} [1]: {ANA}",
+    ],
+)
+def test_json_is_found_wherever_the_model_put_it(output):
+    result = score_output(output, schema())
+    assert result.passed, result.detail
+
+
+def test_json_without_extract_must_be_the_whole_answer():
+    assert score_output(f"  {ANA}\n", schema(extract=False)).passed
+    assert not score_output(f"```json\n{ANA}\n```", schema(extract=False)).passed
+
+
+def test_json_schema_mismatch_says_where():
+    detail = score_output('{"name": "Ana", "age": "31"}', schema()).detail
+    assert "$.age" in detail
+    assert "integer" in detail
+
+
+@pytest.mark.parametrize("output", ["Ana is 31", '{"name": "Ana", "age": ', "", '{"age": NaN}'])
+def test_invalid_json_fails_with_a_reason(output):
+    result = score_output(output, schema())
+    assert not result.passed
+    assert "not valid JSON" in result.detail
+
+
+def test_json_array_schema_picks_the_array():
+    check = schema(spec={"type": "array", "items": {"type": "integer"}})
+    assert score_output("For {x}, the answer is [1, 2]", check).passed
+
+
+# --- python_tests ---------------------------------------------------------------------
+
+
+def pytests(tests, timeout_s=10.0) -> PythonTestsCheck:
+    return PythonTestsCheck(type="python_tests", tests=tests, timeout_s=timeout_s)
+
+
+DOUBLE = "def double(n):\n    return n * 2\n"
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        DOUBLE,
+        f"```python\n{DOUBLE}```",
+        f"Here's the function:\n```py\n{DOUBLE}```\nExample:\n```python\ndouble('x' * oops)\n```",
+        f"```bash\npip install nothing\n```\n```python\n{DOUBLE}```",
+        f"```python\n{DOUBLE}",  # closing fence missing
+        f"```python\n{DOUBLE}\nif __name__ == '__main__':\n    raise SystemExit(input())\n```",
+    ],
+)
+def test_python_code_is_found_and_run(output):
+    result = score_output(output, pytests("assert double(4) == 8"))
+    assert result.passed, result.detail
+
+
+def test_failed_assert_shows_the_line_but_not_the_temp_folder():
+    result = score_output(DOUBLE, pytests("assert double(1) == 2\nassert double(2) == 5"))
+    assert not result.passed
+    assert "assert double(2) == 5" in result.detail
+    assert "AssertionError" in result.detail
+    assert "/quanterpretation-" not in result.detail
+
+
+def test_syntax_error_in_the_answer_fails_with_the_reason():
+    result = score_output("def double(n) return n", pytests("assert True"))
+    assert not result.passed
+    assert "SyntaxError" in result.detail
+
+
+@pytest.mark.parametrize("trick", ["import sys; sys.exit(0)", "import os; os._exit(0)"])
+def test_exiting_early_is_not_a_pass(trick):
+    result = score_output(f"{DOUBLE}\n{trick}", pytests("assert double(1) == 999"))
+    assert not result.passed
+
+
+def test_endless_loop_is_stopped():
+    result = score_output("while True:\n    pass", pytests("assert True", timeout_s=0.5))
+    assert not result.passed
+    assert "didn't finish within 0.5s" in result.detail
+
+
+def test_background_process_holding_the_pipe_does_not_hang_the_run():
+    code = "import subprocess\nsubprocess.Popen(['sleep', '30'])\n"
+    start = time.monotonic()
+    score_output(code, pytests("assert True", timeout_s=1))
+    assert time.monotonic() - start < 10
+
+
+def test_model_code_cannot_see_our_environment_variables(monkeypatch):
+    monkeypatch.setenv("MY_API_KEY", "secret")
+    result = score_output("import os", pytests("assert 'MY_API_KEY' not in os.environ"))
+    assert result.passed, result.detail
+
+
+def test_empty_answer_has_no_code():
+    assert "no code" in score_output("  \n", pytests("assert True")).detail
