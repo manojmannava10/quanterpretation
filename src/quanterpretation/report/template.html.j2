@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ suite }} · Quanterpretation report</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.10); --hover: rgba(11,11,11,.05);
+  --accent: #257de0; --muted-mark: #9a9a9a;
+  --good: #0aac23; --good-ink: #006c10; --warn: #fbb315; --bad: #dc3c3d;
+  --h0: #cce3fd; --h1: #9dc8f7; --h2: #6aabf1; --h3: #2370cd; --h4: #1757ac; --h5: #0e3d7e;
+  --on-low: #0b0b0b; --on-high: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.10); --hover: rgba(255,255,255,.07);
+    --accent: #338ced; --muted-mark: #7d7d7d; --good-ink: #53c556;
+    --h0: #0e3d7e; --h1: #1757ac; --h2: #2370cd; --h3: #6aabf1; --h4: #9dc8f7; --h5: #cce3fd;
+    --on-low: #ffffff; --on-high: #0b0b0b;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.10); --hover: rgba(255,255,255,.07);
+  --accent: #338ced; --muted-mark: #7d7d7d; --good-ink: #53c556;
+  --h0: #0e3d7e; --h1: #1757ac; --h2: #2370cd; --h3: #6aabf1; --h4: #9dc8f7; --h5: #cce3fd;
+  --on-low: #ffffff; --on-high: #0b0b0b;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: 18px; margin: 0; }
+p { margin: 4px 0 0; }
+.sub { color: var(--ink-2); }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 20px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.plain { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
+.plain:hover { background: var(--hover); }
+dl.facts { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0; }
+dl.facts + dl.facts { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
+.facts dt { color: var(--ink-2); font-size: 13px; }
+.facts dd { margin: 0; }
+.system { margin-top: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 12px; color: var(--ink-2); font-size: 13px; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--key); }
+.legend .no-key::before { display: none; }
+#chart { height: 420px; margin-top: 8px; }
+.scroll { overflow-x: auto; margin-top: 12px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+tbody tr:last-child > * { border-bottom: 0; }
+th { font-weight: 600; font-size: 13px; color: var(--ink-2); }
+tbody th { font-size: inherit; color: var(--ink); overflow-wrap: anywhere; min-width: 150px; }
+.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+small { color: var(--ink-2); font-weight: 400; font-size: 12px; }
+td small, th small { display: block; }
+.sort { background: none; border: 0; padding: 0; font-weight: 600; white-space: nowrap; }
+.sort::after { content: "↕"; opacity: .35; margin-left: 4px; }
+[aria-sort="ascending"] .sort::after { content: "↑"; opacity: 1; }
+[aria-sort="descending"] .sort::after { content: "↓"; opacity: 1; }
+.star { color: var(--accent); }
+.tiles { border-collapse: separate; border-spacing: 2px; width: auto; min-width: 60%; }
+.tiles th, .tiles td { border: 0; }
+.tiles thead th { vertical-align: bottom; text-align: center; min-width: 96px; max-width: 170px; overflow-wrap: anywhere; }
+.tiles thead th:first-child { text-align: left; }
+.tiles tbody th { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.heat { text-align: center; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.heat small { color: inherit; }
+.none { text-align: center; color: var(--ink-2); }
+{% for i in range(6) %}
+.h{{ i }} { background: var(--h{{ i }}); color: var({{ '--on-low' if i < 3 else '--on-high' }}); }
+{% endfor %}
+.tiles td.slot { padding: 0; }
+.cell { width: 100%; min-height: 40px; border: 0; border-radius: 4px; padding: 6px 10px; white-space: nowrap; background: color-mix(in srgb, var(--state) 16%, var(--surface)); }
+.cell:hover { background: color-mix(in srgb, var(--state) 32%, var(--surface)); }
+.cell b { margin-right: 4px; }
+.pass { --state: var(--good); } .fail { --state: var(--bad); }
+.mixed { --state: var(--warn); } .error { --state: var(--ink-2); }
+dialog { width: min(760px, calc(100vw - 32px)); max-height: 85vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--ink); }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+.dialog-head { position: sticky; top: 0; display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; background: var(--surface); padding: 16px 20px; border-bottom: 1px solid var(--grid); }
+.dialog-head h2, .dialog-head p { overflow-wrap: anywhere; }
+#answers { padding: 4px 20px 20px; }
+.answer { margin-top: 16px; }
+.answer h3 { font-size: 15px; margin: 0; }
+pre { margin: 6px 0 0; padding: 12px; border-radius: 8px; background: var(--page); border: 1px solid var(--grid); white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+.why { margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div>
+    <h1>{{ suite }}</h1>
+    <p class="sub">{{ started }} · {{ models | length }} model{{ '' if models | length == 1 else 's' }} · {{ n_tests }} test{{ '' if n_tests == 1 else 's' }} · {{ n_results }} answers</p>
+  </div>
+  <button class="plain" id="theme" type="button">Switch theme</button>
+</header>
+
+<section aria-label="Machine and settings">
+  <dl class="facts">
+    {% for label, value in machine %}
+    <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+    {% endfor %}
+  </dl>
+  <dl class="facts">
+    {% for label, value in settings %}
+    <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+    {% endfor %}
+  </dl>
+  {% if system_prompt %}
+  <p class="system"><span class="sub">System prompt:</span> {{ system_prompt }}</p>
+  {% endif %}
+  {% if reused %}
+  <p class="sub" style="margin-top:16px">{{ reused }} of {{ n_results }} answers were reused from earlier runs with the same settings.</p>
+  {% endif %}
+  {% if missing_models %}
+  <p style="margin-top:16px"><b>Incomplete run.</b> No results were saved for {{ missing_models | join(', ') }}.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Quality and speed</h2>
+  <p class="sub">Higher is more accurate. Further left is faster.</p>
+  <div class="legend">
+    <span style="--key: var(--accent)">Best trade-offs: no other model does as well on both</span>
+    <span style="--key: var(--muted-mark)">Other models</span>
+    <span class="no-key">Bigger dot = more memory</span>
+  </div>
+  <div id="chart" role="img" aria-label="Pass rate against median time per answer for each model. The leaderboard below has the same numbers."></div>
+  {% if not_charted %}
+  <p class="sub">Not on the chart because every answer failed to generate: {{ not_charted | join(', ') }}.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Leaderboard</h2>
+  <p class="sub"><span class="star">★</span> marks the best trade-offs. Speeds are medians. The small print under time is the fastest and slowest answer.</p>
+  <div class="scroll">
+  <table id="leaderboard">
+    <thead><tr>
+      {% for label, numeric in [('Model', 0), ('Quant', 0), ('Pass rate', 1), ('Correct/min', 1), ('Tokens/s', 1), ('First token', 1), ('Time per answer', 1), ('Memory', 1), ('Consistency', 1)] %}
+      <th scope="col"{% if numeric %} class="n"{% endif %}{% if label == 'Pass rate' %} aria-sort="descending"{% endif %}><button class="sort" type="button">{{ label }}</button></th>
+      {% endfor %}
+    </tr></thead>
+    <tbody>
+    {% for s in summaries %}
+      <tr>
+        <th scope="row" data-v="{{ s.model }}">{{ s.model }}{% if s.on_frontier %} <span class="star" role="img" aria-label="best trade-off">★</span>{% endif %}{% if s.errors %}<small>{{ s.errors }} of {{ s.total }} failed to generate (counted as wrong)</small>{% endif %}</th>
+        <td data-v="{{ s.quant or '' }}">{{ s.quant or '–' }}</td>
+        <td class="n" data-v="{{ s.pass_rate }}">{{ (s.pass_rate * 100) | num('.0f', '%') }}<small>{{ s.passed }} of {{ s.total }}</small></td>
+        <td class="n" data-v="{{ s.correct_per_min if s.correct_per_min is not none else '' }}">{{ s.correct_per_min | num('.1f') }}</td>
+        <td class="n" data-v="{{ s.median_tokens_per_s if s.median_tokens_per_s is not none else '' }}">{{ s.median_tokens_per_s | num('.1f') }}</td>
+        <td class="n" data-v="{{ s.median_ttft_s if s.median_ttft_s is not none else '' }}">{{ s.median_ttft_s | num('.2f', ' s') }}</td>
+        <td class="n" data-v="{{ s.median_latency_s if s.median_latency_s is not none else '' }}">{{ s.median_latency_s | num('.2f', ' s') }}{% if s.latency_range_s %}<small>{{ s.latency_range_s[0] | num }}–{{ s.latency_range_s[1] | num('.2f', ' s') }}</small>{% endif %}</td>
+        <td class="n" data-v="{{ s.memory_bytes if s.memory_bytes is not none else '' }}">{{ (s.memory_bytes / 1e9 if s.memory_bytes else none) | num('.1f', ' GB') }}</td>
+        <td class="n" data-v="{{ s.consistency if s.consistency is not none else '' }}">{{ (s.consistency * 100 if s.consistency is not none else none) | num('.0f', '%') }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Pass rate by category</h2>
+  <div class="scroll">
+  <table class="tiles">
+    <thead><tr><th scope="col">Model</th>{% for c in heatmap.categories %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in heatmap.rows %}
+      <tr><th scope="row">{{ row.model }}</th>
+      {% for c in row.cells %}
+        {% if c %}<td class="heat h{{ c.step }}">{{ (c.rate * 100) | num('.0f', '%') }}<small>{{ c.passed }} of {{ c.total }}</small></td>
+        {% else %}<td class="none">–</td>{% endif %}
+      {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Every test</h2>
+  <p class="sub">Select a result to see the answers and why they passed or failed.</p>
+  <div class="scroll">
+  <table class="tiles" id="grid">
+    <thead><tr><th scope="col">Test</th>{% for m in models %}<th scope="col">{{ m }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in grid %}
+      {% set t = loop.index0 %}
+      <tr><th scope="row">{{ row.test }}<small>{{ row.category }}</small></th>
+      {% for c in row.cells %}
+        {% if c %}<td class="slot"><button type="button" class="cell {{ c.status }}" data-t="{{ t }}" data-m="{{ loop.index0 }}" aria-label="{{ row.test }}, {{ models[loop.index0] }}: {{ c.label }}, {{ c.passed }} of {{ c.total }} passed. Show answers."><b>{{ c.icon }}</b>{{ c.passed }}/{{ c.total }}</button></td>
+        {% else %}<td class="none">–</td>{% endif %}
+      {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="sub" style="font-size:13px;margin-top:12px">✓ every repeat passed · ✗ every repeat failed · ~ some passed · ! no answer was generated</p>
+</section>
+
+<section>
+  <h2>Flaky tests</h2>
+  {% if flaky %}
+  <p class="sub">These passed on some repeats and failed on others, so treat their results with care.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th scope="col">Test</th><th scope="col">Model</th><th scope="col">Each repeat, in order</th></tr></thead>
+    <tbody>
+    {% for f in flaky %}
+      <tr><th scope="row">{{ f.test }}</th><td>{{ f.model }}</td><td>{% for v in f.verdicts %}{{ '✓ pass' if v else '✗ fail' }}{{ '' if loop.last else ', ' }}{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% elif repeated %}
+  <p class="sub">None. Every repeat of a test gave the same result.</p>
+  {% else %}
+  <p class="sub">Not checked, because each test ran only once. Run the suite with --repeats 3 to check.</p>
+  {% endif %}
+</section>
+
+<footer>Made with Quanterpretation · run {{ run_id }}</footer>
+</main>
+
+<dialog id="detail" aria-labelledby="detail-title">
+  <div class="dialog-head">
+    <div><h2 id="detail-title"></h2><p class="sub" id="detail-model"></p></div>
+    <button class="plain" type="button" id="close">Close</button>
+  </div>
+  <div id="answers"></div>
+</dialog>
+
+<script>{{ plotly_js }}</script>
+<script>
+"use strict";
+const DATA = {{ data | tojson }};
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+// --- theme ---
+$("theme").addEventListener("click", () => {
+  const root = document.documentElement;
+  const dark = getComputedStyle(root).colorScheme === "dark";
+  root.dataset.theme = dark ? "light" : "dark";
+  drawChart();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => drawChart());
+
+// --- chart ---
+const HEIGHT = 420, MARGIN = { l: 60, r: 24, t: 16, b: 52 };
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+// Plotly reads a few HTML tags in text, so names have to be escaped.
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const shown = (v, digits, unit) => (v === null ? "not measured" : v.toFixed(digits) + unit);
+
+// Area, not width, is proportional to memory.
+const maxMemory = Math.max(0, ...DATA.points.map((p) => p.memory_gb || 0));
+const diameter = (p) => (p.memory_gb ? Math.max(12, 44 * Math.sqrt(p.memory_gb / maxMemory)) : 12);
+
+// Name the dots where there's room, best trade-offs first. The rest stay in the hover and table.
+function placeLabels(points, width, xMax, yRange) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = "13px " + FONT;
+  const plotW = width - MARGIN.l - MARGIN.r, plotH = HEIGHT - MARGIN.t - MARGIN.b;
+  const at = (p) => ({
+    x: (p.x / xMax) * plotW,
+    y: (1 - (p.y - yRange[0]) / (yRange[1] - yRange[0])) * plotH,
+    r: diameter(p) / 2 + 2,
+  });
+  const taken = points.map((p) => {
+    const c = at(p);
+    return { model: p.model, l: c.x - c.r, r: c.x + c.r, t: c.y - c.r, b: c.y + c.r };
+  });
+  // Points along the line that joins the best trade-offs. Labels avoid it if they can.
+  const best = points.filter((p) => p.frontier).map(at).sort((a, b) => a.x - b.x);
+  const line = best.slice(1).flatMap((b, i) => Array.from({ length: 101 }, (_, k) => ({
+    x: best[i].x + ((b.x - best[i].x) * k) / 100, y: best[i].y + ((b.y - best[i].y) * k) / 100,
+  })));
+  const out = {};
+  for (const p of [...points].sort((a, b) => b.frontier - a.frontier)) {
+    const c = at(p), w = ctx.measureText(p.model).width + 8, h = 18;
+    const spots = [
+      ["top center", c.x - w / 2, c.y - c.r - h],
+      ["bottom center", c.x - w / 2, c.y + c.r],
+      ["middle right", c.x + c.r, c.y - h / 2],
+      ["middle left", c.x - c.r - w, c.y - h / 2],
+    ];
+    const free = [];
+    for (const [position, l, t] of spots) {
+      const box = { model: null, l, t, r: l + w, b: t + h };
+      const fits = box.l >= 0 && box.r <= plotW + MARGIN.r && box.t >= -MARGIN.t && box.b <= plotH;
+      const clear = taken.every((o) =>
+        o.model === p.model || box.r < o.l || box.l > o.r || box.b < o.t || box.t > o.b);
+      const crossed = line.some((q) => q.x > box.l && q.x < box.r && q.y > box.t && q.y < box.b);
+      if (fits && clear) free.push({ position, box, crossed });
+    }
+    const spot = free.find((f) => !f.crossed) || free[0];
+    if (spot) { out[p.model] = spot.position; taken.push(spot.box); }
+  }
+  return out;
+}
+
+function drawChart() {
+  // Biggest first, so a small dot isn't hidden behind a big one.
+  const points = [...DATA.points].sort((a, b) => diameter(b) - diameter(a)), div = $("chart");
+  if (!points.length) { div.style.display = "none"; return; }
+  const ink = css("--ink"), ink2 = css("--ink-2"), surface = css("--surface");
+  const xMax = Math.max(...points.map((p) => p.x)) * 1.15 || 1;
+  const yRange = [-0.08, 1.12];
+  const labels = placeLabels(points, div.clientWidth, xMax, yRange);
+  const dots = (group, color) => ({
+    type: "scatter", mode: "markers+text",
+    x: group.map((p) => p.x), y: group.map((p) => p.y),
+    text: group.map((p) => (labels[p.model] ? esc(p.model) : "")),
+    textposition: group.map((p) => labels[p.model] || "top center"),
+    textfont: { color: ink, size: 13 },
+    cliponaxis: false,
+    marker: { size: group.map(diameter), color, opacity: 1, line: { color: surface, width: 2 } },
+    hovertext: group.map((p) =>
+      `<b>${esc(p.model)}</b>${p.quant ? " (" + esc(p.quant) + ")" : ""}<br>` +
+      `<b>${Math.round(p.y * 100)}%</b> passed<br>` +
+      `<b>${p.x.toFixed(2)} s</b> per answer<br>` +
+      `<b>${shown(p.correct_per_min, 1, "")}</b> correct per minute<br>` +
+      `<b>${shown(p.tokens_per_s, 1, "")}</b> tokens per second<br>` +
+      `<b>${shown(p.memory_gb, 1, " GB")}</b> memory`),
+    hoverinfo: "text",
+  });
+  const best = points.filter((p) => p.frontier).sort((a, b) => a.x - b.x || a.y - b.y);
+  const axis = {
+    gridcolor: css("--grid"), linecolor: css("--axis"), zeroline: false, fixedrange: true,
+    tickfont: { color: ink2 }, ticks: "",
+  };
+  window.Plotly.react(div, [
+    { type: "scatter", mode: "lines", x: best.map((p) => p.x), y: best.map((p) => p.y),
+      line: { color: css("--accent"), width: 2 }, hoverinfo: "skip" },
+    dots(points.filter((p) => !p.frontier), css("--muted-mark")),
+    dots(best, css("--accent")),
+  ], {
+    height: HEIGHT, margin: MARGIN, showlegend: false, dragmode: false, hovermode: "closest",
+    paper_bgcolor: surface, plot_bgcolor: surface, font: { family: FONT, size: 13, color: ink },
+    hoverlabel: { bgcolor: surface, bordercolor: css("--axis"), font: { color: ink, family: FONT }, align: "left" },
+    xaxis: { ...axis, range: [0, xMax], showgrid: false, showline: true, ticksuffix: " s",
+      title: { text: "Median time per answer", font: { color: ink2, size: 13 } } },
+    yaxis: { ...axis, range: yRange, tickvals: [0, 0.25, 0.5, 0.75, 1], tickformat: ".0%",
+      title: { text: "Pass rate", font: { color: ink2, size: 13 } } },
+  }, { displayModeBar: false });
+}
+drawChart();
+let resizing;
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(drawChart, 100); });
+
+// --- sortable leaderboard ---
+const board = $("leaderboard");
+const heads = [...board.tHead.rows[0].cells];
+// Smaller is better for these, so they sort upwards first.
+const LOW_FIRST = new Set(["Model", "Quant", "First token", "Time per answer", "Memory"]);
+heads.forEach((th, col) => th.firstElementChild.addEventListener("click", () => {
+  const was = th.getAttribute("aria-sort");
+  const up = was ? was === "descending" : LOW_FIRST.has(th.textContent.trim());
+  heads.forEach((h) => h.removeAttribute("aria-sort"));
+  th.setAttribute("aria-sort", up ? "ascending" : "descending");
+  const numeric = th.classList.contains("n");
+  const value = (tr) => tr.cells[col].dataset.v;
+  const rows = [...board.tBodies[0].rows].sort((a, b) => {
+    const x = value(a), y = value(b);
+    if (x === "" || y === "") return (x === "") - (y === ""); // missing values stay last
+    const order = numeric ? x - y : x.localeCompare(y);
+    return up ? order : -order;
+  });
+  board.tBodies[0].append(...rows);
+}));
+
+// --- answers behind each grid cell. Model output is untrusted, so only ever textContent. ---
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+$("grid").addEventListener("click", (event) => {
+  const cell = event.target.closest(".cell");
+  if (!cell) return;
+  const { t, m } = cell.dataset;
+  $("detail-title").textContent = DATA.tests[t];
+  $("detail-model").textContent = DATA.models[m];
+  $("answers").replaceChildren(...DATA.answers[t][m].map((a) => {
+    const box = el("div", "answer");
+    const verdict = a.error ? "! No answer" : a.passed ? "✓ Passed" : "✗ Failed";
+    box.append(el("h3", "", `Repeat ${a.repeat}: ${verdict}`));
+    const facts = [a.scorer && `${a.scorer} check`, a.total_s !== null && `${a.total_s.toFixed(2)} s`,
+      a.output_tokens !== null && `${a.output_tokens} token${a.output_tokens === 1 ? "" : "s"}`, a.reused && "reused from an earlier run"];
+    box.append(el("small", "", facts.filter(Boolean).join(" · ")));
+    if (a.error) {
+      box.append(el("p", "why", "Error"), el("pre", "", a.error));
+    } else {
+      box.append(el("p", "why", "Model's answer"), el("pre", "", a.output || "(empty)"));
+      if (a.detail) box.append(el("p", "why", a.passed ? "Why it passed" : "Why it failed"), el("pre", "", a.detail));
+    }
+    return box;
+  }));
+  $("detail").showModal();
+  $("detail").scrollTop = 0;
+});
+$("close").addEventListener("click", () => $("detail").close());
+$("detail").addEventListener("click", (event) => { if (event.target === $("detail")) $("detail").close(); });
+</script>
+</body>
+</html>

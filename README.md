@@ -4,7 +4,7 @@ Which local LLM, at which quantisation, gives the best results on **your** tasks
 hardware? Quanterpretation runs your own YAML test prompts against Ollama models and records
 answer quality, speed and memory.
 
-> Status: milestone 2 (all automatic scorers and metrics). See `CONTEXT.md` for the full spec and roadmap.
+> Status: milestone 3 (scorers, metrics and the HTML report). See `CONTEXT.md` for the full spec and roadmap.
 
 ## Quick start
 
@@ -15,6 +15,7 @@ ollama pull llama3.2:3b-instruct-q8_0
 uv run quanterpretation models
 uv run quanterpretation run suites/smoke.yaml --all    # quick check
 uv run quanterpretation run suites/mixed.yaml --all    # harder, uses every scorer
+uv run quanterpretation report --open                  # see the latest run in your browser
 ```
 
 Results go to `./quanterpretation.db` (SQLite; change it with `--db`). Running the same suite again
@@ -22,6 +23,20 @@ reuses finished results; pass `--no-cache` to measure again.
 
 > **Warning:** `python_tests` checks run code written by the model on your machine. They use a temp
 > folder, `python -I` and a timeout, but this is **not a security sandbox**. The code runs as you.
+
+## The report
+
+`quanterpretation report` writes `report.html`: a quality vs. speed chart, a sortable leaderboard,
+pass rates by category, every answer with the reason it passed or failed, and any flaky tests. It's
+one file that works offline.
+
+```sh
+uv run quanterpretation report                         # latest run
+uv run quanterpretation report RUN_ID --out other.html # an older run (`run` prints its id)
+```
+
+The file contains the models' full answers, your test names and your machine's specs, so check it
+before sharing it.
 
 ## Reading the summary
 

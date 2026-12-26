@@ -1,7 +1,8 @@
-"""Command-line interface: `models` and `run`."""
+"""Command-line interface: `models`, `run` and `report`."""
 
 from __future__ import annotations
 
+import webbrowser
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -24,6 +25,7 @@ from quanterpretation.backends.base import BackendError, ModelInfo
 from quanterpretation.backends.ollama import DEFAULT_URL, OllamaBackend
 from quanterpretation.config import SuiteError, load_suite, suite_hash
 from quanterpretation.metrics import ModelSummary, summarise
+from quanterpretation.report.render import render_report
 from quanterpretation.runner import ProgressEvent, run_suite, total_steps
 from quanterpretation.store import DEFAULT_DB, Store
 
@@ -213,6 +215,52 @@ def run(
             "Use --no-cache to measure them again."
         )
     console.print(f"Saved to [bold]{db}[/] as run [bold]{run_id}[/]")
+
+
+@app.command()
+def report(
+    run_id: Annotated[
+        str | None, typer.Argument(help="Run to show. Default: the latest run.", metavar="[RUN_ID]")
+    ] = None,
+    out: Annotated[Path, typer.Option("--out", help="HTML file to write.")] = Path("report.html"),
+    open_browser: Annotated[
+        bool, typer.Option("--open", help="Open the report in your browser.")
+    ] = False,
+    db: Annotated[Path, typer.Option("--db", help="SQLite results file.")] = DEFAULT_DB,
+) -> None:
+    """Turn a saved run into a single HTML file you can open or share."""
+    # Opening a missing database would create an empty one.
+    if not db.is_file():
+        _fail(
+            f"No results database at {db}. Run a suite first with `quanterpretation run`, "
+            "or point to an existing one with --db."
+        )
+    try:
+        with Store(db) as store:
+            chosen = run_id or store.latest_run_id()
+            if chosen is None:
+                _fail(f"{db} has no results yet. Run a suite first with `quanterpretation run`.")
+            run_info = store.get_run(chosen)
+            if run_info is None:
+                latest = store.latest_run_id()
+                hint = f" The latest run is {latest}." if latest else ""
+                _fail(f"Run {chosen} isn't in {db}.{hint} Leave out the run id to use the latest.")
+            rows = store.results(chosen)
+    except RuntimeError as e:
+        _fail(str(e))
+    if not rows:
+        _fail(f"Run {chosen} stopped before saving any results. Run the suite again.")
+
+    try:
+        out.write_text(render_report(run_info, rows), encoding="utf-8")
+    except OSError as e:
+        _fail(
+            f"Can't write {out}: {e.strerror}. Check the folder exists and is writable, "
+            "or pass a different --out path."
+        )
+    console.print(f"Saved report for run [bold]{chosen}[/] to [bold]{escape(str(out))}[/]")
+    if open_browser and not webbrowser.open(out.resolve().as_uri()):
+        console.print("[yellow]Couldn't open a browser.[/] Open the file yourself.")
 
 
 def _summary_table(summaries: list[ModelSummary]) -> Table:

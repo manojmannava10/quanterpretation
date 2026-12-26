@@ -133,3 +133,59 @@ def test_failed_generations_are_explained(fake_ollama, respx_mock, write_suite, 
     )
     assert "3 of 3 generations failed on tiny:q4" in result.output
     assert "out of memory [gpu]" in result.output
+
+
+# --- report ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def saved_run(tmp_path):
+    db = tmp_path / "r.db"
+    with Store(db) as store:
+        run_id = store.create_run(
+            suite_name="my suite", suite_hash="h", backend="ollama", env={}, settings={}
+        )
+        store.add_result(row(run_id=run_id))
+    return db, run_id
+
+
+@pytest.mark.parametrize("name_the_run", [True, False])
+def test_report_writes_and_opens_the_page(saved_run, tmp_path, monkeypatch, name_the_run):
+    db, run_id = saved_run
+    opened = []
+    monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
+    out = tmp_path / "page.html"
+    args = ["report", *([run_id] if name_the_run else []), "--db", str(db), "--out", str(out)]
+
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "my suite" in out.read_text(encoding="utf-8")
+    assert opened == []
+
+    assert runner.invoke(app, [*args, "--open"]).exit_code == 0
+    assert opened == [out.resolve().as_uri()]
+
+
+def test_report_without_a_database_does_not_create_one(tmp_path):
+    db = tmp_path / "missing.db"
+    result = runner.invoke(app, ["report", "--db", str(db)])
+    assert result.exit_code == 1
+    assert "quanterpretation run" in result.output
+    assert not db.exists()
+
+
+def test_report_errors_say_what_to_do(saved_run, tmp_path):
+    db, run_id = saved_run
+    result = runner.invoke(app, ["report", "nope", "--db", str(db)])
+    assert result.exit_code == 1
+    assert run_id in result.output
+
+    result = runner.invoke(app, ["report", "--db", str(db), "--out", str(tmp_path / "no/dir.html")])
+    assert result.exit_code == 1
+    assert "--out" in result.output
+
+    empty = tmp_path / "empty.db"
+    Store(empty).close()
+    result = runner.invoke(app, ["report", "--db", str(empty)])
+    assert result.exit_code == 1
+    assert "no results yet" in result.output

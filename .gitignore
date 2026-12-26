@@ -11,6 +11,7 @@ wheels/
 
 # quanterpretation
 quanterpretation.db
+report.html
 *.db-journal
 .pytest_cache/
 .ruff_cache/

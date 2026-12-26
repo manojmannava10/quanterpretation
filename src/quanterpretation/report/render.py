@@ -1,0 +1,190 @@
+"""Turn one saved run into a single HTML file that works offline."""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from collections.abc import Sequence
+from datetime import datetime
+from importlib.resources import files
+from typing import Any
+
+from jinja2 import Environment, PackageLoader, StrictUndefined
+from markupsafe import Markup
+
+from quanterpretation.metrics import ModelSummary, summarise
+from quanterpretation.store import ResultRow
+
+HEAT_STEPS = 6  # colour steps in the category heatmap, defined in the template's CSS
+
+
+def render_report(run: dict[str, Any], rows: Sequence[ResultRow]) -> str:
+    """HTML for a run from `Store.get_run` and its (non-empty) results."""
+    # Model names and answers are untrusted text, so everything is escaped by default.
+    env = Environment(
+        loader=PackageLoader("quanterpretation", "report"),
+        autoescape=True,
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+    env.filters["num"] = _num
+    plotly = files("quanterpretation.report").joinpath("plotly-basic.min.js")
+    return env.get_template("template.html.j2").render(
+        **build_context(run, rows), plotly_js=Markup(plotly.read_text(encoding="utf-8"))
+    )
+
+
+def build_context(run: dict[str, Any], rows: Sequence[ResultRow]) -> dict[str, Any]:
+    """Everything the template shows, as plain data."""
+    settings = json.loads(run["settings_json"])
+    summaries = summarise(rows)
+    # Best first: most right answers, then fastest.
+    summaries.sort(key=lambda s: (-s.pass_rate, s.median_latency_s or float("inf")))
+    models = [s.model for s in summaries]
+    tests = list(dict.fromkeys(r.test_id for r in rows))
+    answers: dict[tuple[str, str], list[ResultRow]] = defaultdict(list)
+    for r in rows:
+        answers[r.test_id, r.model].append(r)
+    for group in answers.values():
+        group.sort(key=lambda r: r.repeat)
+
+    return {
+        "suite": run["suite_name"],
+        "run_id": run["id"],
+        "started": _local_time(run["started_at"]),
+        "machine": _machine(json.loads(run["env_json"]), run["backend"]),
+        "settings": _settings(settings),
+        "system_prompt": settings.get("defaults", {}).get("system"),
+        "n_tests": len(tests),
+        "n_results": len(rows),
+        "reused": sum(r.reused for r in rows),
+        "missing_models": [m for m in settings.get("models", []) if m not in models],
+        "summaries": summaries,
+        "not_charted": [s.model for s in summaries if s.median_latency_s is None],
+        "heatmap": _heatmap(rows, models),
+        "models": models,
+        "grid": [
+            {
+                "test": test,
+                "category": _category(next(r for r in rows if r.test_id == test)),
+                "cells": [_cell(answers.get((test, m), [])) for m in models],
+            }
+            for test in tests
+        ],
+        "repeated": any(s.consistency is not None for s in summaries),
+        "flaky": [
+            {"test": test, "model": s.model, "verdicts": [r.passed for r in answers[test, s.model]]}
+            for s in summaries
+            for test in s.flaky_tests
+        ],
+        "data": {
+            "models": models,
+            "tests": tests,
+            "points": [_point(s) for s in summaries if s.median_latency_s is not None],
+            "answers": [
+                [[_answer(r) for r in answers.get((test, m), [])] for m in models] for test in tests
+            ],
+        },
+    }
+
+
+def _num(value: float | None, spec: str = ".2f", suffix: str = "") -> str:
+    return "-" if value is None else f"{value:{spec}}{suffix}"
+
+
+def _local_time(iso: str) -> str:
+    started = datetime.fromisoformat(iso).astimezone()
+    return f"{started.day} {started:%b %Y, %H:%M %Z}"
+
+
+def _machine(env: dict[str, Any], backend: str) -> list[tuple[str, str]]:
+    """Specs worth showing. Leaves out the backend URL, since reports get shared."""
+    cpu, gpu, ram = env.get("cpu"), env.get("gpu"), env.get("ram_bytes")
+    facts = [
+        ("Chip" if cpu and cpu == gpu else "CPU", cpu),
+        ("GPU", gpu if gpu != cpu else None),
+        ("Memory", f"{ram / 1024**3:.0f} GB" if ram else None),
+        ("System", " ".join(filter(None, [env.get("os"), env.get("os_version")]))),
+        ("Backend", " ".join(filter(None, [backend, env.get("backend_version")]))),
+    ]
+    return [(label, value) for label, value in facts if value]
+
+
+def _settings(settings: dict[str, Any]) -> list[tuple[str, str]]:
+    defaults = settings.get("defaults", {})
+    repeats = settings.get("repeats_override") or defaults.get("repeats")
+    facts = [
+        ("Repeats", repeats),
+        ("Temperature", defaults.get("temperature")),
+        ("Seed", defaults.get("seed")),
+        ("Max tokens", defaults.get("max_tokens")),
+        ("Context", defaults.get("num_ctx")),
+    ]
+    return [(label, f"{value:g}") for label, value in facts if value is not None]
+
+
+def _category(row: ResultRow) -> str:
+    return row.category or "general"
+
+
+def _heatmap(rows: Sequence[ResultRow], models: list[str]) -> dict[str, Any]:
+    categories = list(dict.fromkeys(_category(r) for r in rows))
+    verdicts: dict[tuple[str, str], list[bool]] = defaultdict(list)
+    for r in rows:
+        verdicts[r.model, _category(r)].append(r.passed)
+
+    def cell(model: str, category: str) -> dict[str, Any] | None:
+        got = verdicts.get((model, category))
+        if not got:
+            return None
+        rate = sum(got) / len(got)
+        step = round(rate * (HEAT_STEPS - 1))
+        return {"rate": rate, "passed": sum(got), "total": len(got), "step": step}
+
+    return {
+        "categories": categories,
+        "rows": [{"model": m, "cells": [cell(m, c) for c in categories]} for m in models],
+    }
+
+
+def _cell(group: list[ResultRow]) -> dict[str, Any] | None:
+    if not group:
+        return None
+    passed = sum(r.passed for r in group)
+    if all(r.error for r in group):
+        status, icon, label = "error", "!", "error"
+    elif passed == len(group):
+        status, icon, label = "pass", "✓", "passed"
+    elif passed == 0:
+        status, icon, label = "fail", "✗", "failed"
+    else:
+        status, icon, label = "mixed", "~", "mixed"
+    return {"status": status, "icon": icon, "label": label, "passed": passed, "total": len(group)}
+
+
+def _point(s: ModelSummary) -> dict[str, Any]:
+    return {
+        "model": s.model,
+        "quant": s.quant,
+        "x": s.median_latency_s,
+        "y": s.pass_rate,
+        "memory_gb": s.memory_bytes / 1e9 if s.memory_bytes else None,
+        "tokens_per_s": s.median_tokens_per_s,
+        "correct_per_min": s.correct_per_min,
+        "frontier": s.on_frontier,
+    }
+
+
+def _answer(r: ResultRow) -> dict[str, Any]:
+    return {
+        "repeat": r.repeat,
+        "passed": r.passed,
+        "scorer": r.scorer,
+        "detail": r.detail,
+        "output": r.output,
+        "error": r.error,
+        "total_s": r.total_s,
+        "output_tokens": r.output_tokens,
+        "reused": r.reused,
+    }

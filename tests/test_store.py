@@ -37,3 +37,16 @@ def test_find_reusable_needs_an_exact_match(tmp_path):
         assert store.find_reusable("other", "t", 1, "h") is None
         assert store.find_reusable("m", "t", 1, "other") is None
         assert store.find_reusable("m", "t", 1, "bad") is None  # errors are always retried
+
+
+def test_latest_run_skips_runs_without_results(tmp_path):
+    def new_run(store: Store) -> str:
+        return store.create_run(suite_name="s", suite_hash="h", backend="b", env={}, settings={})
+
+    with Store(tmp_path / "r.db") as store:
+        assert store.latest_run_id() is None
+        for _ in range(2):  # both start in the same second, so the later insert has to win
+            newest = new_run(store)
+            store.add_result(row(run_id=newest))
+        new_run(store)  # crashed before saving anything
+        assert store.latest_run_id() == newest

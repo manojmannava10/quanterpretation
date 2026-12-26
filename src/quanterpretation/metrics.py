@@ -22,6 +22,7 @@ class ModelSummary:
     median_tokens_per_s: float | None
     median_ttft_s: float | None
     median_latency_s: float | None  # end-to-end seconds per test
+    latency_range_s: tuple[float, float] | None  # fastest and slowest answer
     median_load_s: float | None  # measured during warm-ups
     memory_bytes: int | None
     correct_per_min: float | None
@@ -87,6 +88,7 @@ def summarise(rows: Sequence[ResultRow]) -> list[ModelSummary]:
 
 def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> ModelSummary:
     ok = [r for r in rows if r.error is None]
+    times = [r.total_s for r in ok if r.total_s is not None]
     consistency, flaky = _consistency(rows)
     categories: dict[str, list[ResultRow]] = defaultdict(list)
     for r in rows:
@@ -102,6 +104,7 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
         median_tokens_per_s=_median([r.tokens_per_s for r in ok if r.tokens_per_s]),
         median_ttft_s=_median([r.ttft_s for r in ok]),
         median_latency_s=_median_latency(rows),
+        latency_range_s=(min(times), max(times)) if times else None,
         median_load_s=_median([r.load_s for r in rows]),
         memory_bytes=max((r.memory_bytes for r in ok if r.memory_bytes), default=None),
         correct_per_min=correct_per_minute(rows),

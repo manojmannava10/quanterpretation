@@ -58,7 +58,7 @@ See `COMPETITORS.md` for the competitor table and ideas.
 | YAML | `pyyaml` | Standard |
 | JSON schema checks | `jsonschema` | For the `json_schema` scorer |
 | Storage | `sqlite3` (stdlib) | Zero setup |
-| Report | `jinja2` template + Plotly.js (inlined or from CDN) | One portable HTML file |
+| Report | `jinja2` template + Plotly.js (basic build, inlined) | One portable HTML file |
 | Tests | `pytest`, `respx` (mock httpx) | No real model needed in CI |
 | Lint/format | `ruff` | One tool |
 

@@ -177,6 +177,14 @@ class Store:
         row = self.conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
         return dict(row) if row else None
 
+    def latest_run_id(self) -> str | None:
+        """The newest run that has results. Skips runs that stopped before saving any."""
+        row = self.conn.execute(
+            "SELECT id FROM runs WHERE EXISTS (SELECT 1 FROM results WHERE run_id = runs.id) "
+            "ORDER BY started_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        return row["id"] if row else None
+
     def close(self) -> None:
         self.conn.close()
 
