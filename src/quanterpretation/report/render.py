@@ -12,14 +12,20 @@ from typing import Any
 from jinja2 import Environment, PackageLoader, StrictUndefined
 from markupsafe import Markup
 
+from quanterpretation.insights import describe_best, memory_gb, memory_steps, quant_ladders
 from quanterpretation.metrics import ModelSummary, summarise
 from quanterpretation.store import ResultRow
 
 HEAT_STEPS = 6  # colour steps in the category heatmap, defined in the template's CSS
 
 
-def render_report(run: dict[str, Any], rows: Sequence[ResultRow]) -> str:
-    """HTML for a run from `Store.get_run` and its (non-empty) results."""
+def render_report(
+    run: dict[str, Any], rows: Sequence[ResultRow], max_memory_gb: float | None = None
+) -> str:
+    """HTML for a run from `Store.get_run` and its (non-empty) results.
+
+    `max_memory_gb` fills in the memory limit; readers can change it on the page.
+    """
     # Model names and answers are untrusted text, so everything is escaped by default.
     env = Environment(
         loader=PackageLoader("quanterpretation", "report"),
@@ -31,11 +37,14 @@ def render_report(run: dict[str, Any], rows: Sequence[ResultRow]) -> str:
     env.filters["num"] = _num
     plotly = files("quanterpretation.report").joinpath("plotly-basic.min.js")
     return env.get_template("template.html.j2").render(
-        **build_context(run, rows), plotly_js=Markup(plotly.read_text(encoding="utf-8"))
+        **build_context(run, rows, max_memory_gb),
+        plotly_js=Markup(plotly.read_text(encoding="utf-8")),
     )
 
 
-def build_context(run: dict[str, Any], rows: Sequence[ResultRow]) -> dict[str, Any]:
+def build_context(
+    run: dict[str, Any], rows: Sequence[ResultRow], max_memory_gb: float | None = None
+) -> dict[str, Any]:
     """Everything the template shows, as plain data."""
     settings = json.loads(run["settings_json"])
     summaries = summarise(rows)
@@ -61,6 +70,10 @@ def build_context(run: dict[str, Any], rows: Sequence[ResultRow]) -> dict[str, A
         "reused": sum(r.reused for r in rows),
         "missing_models": [m for m in settings.get("models", []) if m not in models],
         "summaries": summaries,
+        "max_memory_gb": max_memory_gb,
+        "best": describe_best(summaries, max_memory_gb),
+        "unmeasured": [s.model for s in summaries if s.passed and memory_gb(s) is None],
+        "ladders": quant_ladders(rows, summaries),
         "not_charted": [s.model for s in summaries if s.median_latency_s is None],
         "heatmap": _heatmap(rows, models),
         "models": models,
@@ -81,6 +94,7 @@ def build_context(run: dict[str, Any], rows: Sequence[ResultRow]) -> dict[str, A
         "data": {
             "models": models,
             "tests": tests,
+            "best": {"any": describe_best(summaries), "steps": memory_steps(summaries)},
             "points": [_point(s) for s in summaries if s.median_latency_s is not None],
             "answers": [
                 [[_answer(r) for r in answers.get((test, m), [])] for m in models] for test in tests

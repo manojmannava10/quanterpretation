@@ -189,3 +189,16 @@ def test_report_errors_say_what_to_do(saved_run, tmp_path):
     result = runner.invoke(app, ["report", "--db", str(empty)])
     assert result.exit_code == 1
     assert "no results yet" in result.output
+
+
+def test_report_max_memory(saved_run, tmp_path):
+    db, _ = saved_run
+    args = ["report", "--db", str(db), "--out", str(tmp_path / "x.html"), "--max-memory"]
+    result = runner.invoke(app, [*args, "8"])
+    assert result.exit_code == 0, result.output
+    assert "Within 8 GB: Use m." in result.output
+
+    for bad in ("0", "-2", "nan", "inf"):
+        result = runner.invoke(app, [*args, bad])
+        assert result.exit_code == 1
+        assert "--max-memory 8" in result.output

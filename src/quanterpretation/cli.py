@@ -24,6 +24,7 @@ from quanterpretation import environment
 from quanterpretation.backends.base import BackendError, ModelInfo
 from quanterpretation.backends.ollama import DEFAULT_URL, OllamaBackend
 from quanterpretation.config import SuiteError, load_suite, suite_hash
+from quanterpretation.insights import describe_best
 from quanterpretation.metrics import ModelSummary, summarise
 from quanterpretation.report.render import render_report
 from quanterpretation.runner import ProgressEvent, run_suite, total_steps
@@ -223,12 +224,18 @@ def report(
         str | None, typer.Argument(help="Run to show. Default: the latest run.", metavar="[RUN_ID]")
     ] = None,
     out: Annotated[Path, typer.Option("--out", help="HTML file to write.")] = Path("report.html"),
+    max_memory: Annotated[
+        float | None,
+        typer.Option("--max-memory", help="Memory limit in GB for the recommended model."),
+    ] = None,
     open_browser: Annotated[
         bool, typer.Option("--open", help="Open the report in your browser.")
     ] = False,
     db: Annotated[Path, typer.Option("--db", help="SQLite results file.")] = DEFAULT_DB,
 ) -> None:
     """Turn a saved run into a single HTML file you can open or share."""
+    if max_memory is not None and not 0 < max_memory < float("inf"):
+        _fail("--max-memory must be a number of GB above 0, e.g. --max-memory 8.")
     # Opening a missing database would create an empty one.
     if not db.is_file():
         _fail(
@@ -252,13 +259,15 @@ def report(
         _fail(f"Run {chosen} stopped before saving any results. Run the suite again.")
 
     try:
-        out.write_text(render_report(run_info, rows), encoding="utf-8")
+        out.write_text(render_report(run_info, rows, max_memory), encoding="utf-8")
     except OSError as e:
         _fail(
             f"Can't write {out}: {e.strerror}. Check the folder exists and is writable, "
             "or pass a different --out path."
         )
     console.print(f"Saved report for run [bold]{chosen}[/] to [bold]{escape(str(out))}[/]")
+    limit = f"Within {max_memory:g} GB" if max_memory is not None else "Best model"
+    console.print(f"[bold]{limit}:[/] {escape(describe_best(summarise(rows), max_memory))}")
     if open_browser and not webbrowser.open(out.resolve().as_uri()):
         console.print("[yellow]Couldn't open a browser.[/] Open the file yourself.")
 

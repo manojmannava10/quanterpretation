@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import pytest
+
+from quanterpretation.insights import best_within, describe_best, memory_steps, quant_ladders
+from quanterpretation.metrics import summarise
+from tests.test_metrics import row
+
+GB = 1_000_000_000
+
+
+def model(name, passes, total_s=1.0, gb=2.0, quant="Q4_K_M", **kwargs):
+    """One row per test; `passes` is e.g. "110" for pass, pass, fail."""
+    memory = int(gb * GB) if gb is not None else None
+    return [
+        row(name, f"t{i}", 1, p == "1", total_s, quant=quant, memory_bytes=memory, **kwargs)
+        for i, p in enumerate(passes)
+    ]
+
+
+# --- best model within a limit ----------------------------------------------------------
+
+SMALL = model("small", "100", 1, 2.0)
+MEDIUM = model("medium", "110", 2, 5.0)
+LARGE = model("large", "111", 9, 10.0)
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected"),
+    [(None, "large"), (10, "large"), (9.9, "medium"), (5, "medium"), (2, "small"), (1.9, None)],
+)
+def test_picks_the_most_accurate_model_that_fits(limit, expected):
+    best = best_within(summarise(SMALL + MEDIUM + LARGE), limit)
+    assert (best.model if best else None) == expected
+
+
+def test_a_tie_goes_to_the_faster_model():
+    rows = model("slow", "110", 3) + model("quick", "110", 1) + model("mid", "110", 2)
+    assert best_within(summarise(rows)).model == "quick"
+
+
+def test_limit_uses_the_rounded_size_people_see():
+    assert best_within(summarise(model("m", "1", gb=2.54)), 2.5).model == "m"
+
+
+def test_never_picks_a_useless_or_unmeasured_model():
+    rows = model("wrong", "000", gb=1) + model("unmeasured", "111", gb=None)
+    assert best_within(summarise(rows)) is None
+    assert describe_best(summarise(rows)).startswith("No model to recommend")
+    assert describe_best(summarise(rows), 8).startswith("No model to recommend")
+
+
+def test_describe_best_when_nothing_fits_ignores_useless_models():
+    summaries = summarise(MEDIUM + model("wrong", "000", gb=1))
+    assert describe_best(summaries, 3) == (
+        "Nothing useful fits in 3 GB. The smallest option needs 5.0 GB."
+    )
+
+
+def test_memory_steps_only_list_limits_where_the_answer_changes():
+    worse_but_bigger = model("bad", "100", 1, 7.0)
+    summaries = summarise(LARGE + worse_but_bigger + SMALL + MEDIUM)
+    steps = memory_steps(summaries)
+    assert [limit for limit, _ in steps] == [2.0, 5.0, 10.0]
+    for limit, answer in steps:
+        assert answer == describe_best(summaries, limit)
+
+
+# --- quant ladders ----------------------------------------------------------------------
+
+
+def ladders(rows):
+    return quant_ladders(rows, summarise(rows))
+
+
+def test_ladder_compares_each_quant_with_the_largest():
+    rows = (
+        model("m:8b-q8_0", "1110", 3, 8.0, "Q8_0")
+        + model("m:8b-q4_K_M", "1001", 1, 5.0, "Q4_K_M")
+        + model("m:8b-q5_K_M", "1110", 2, 6.0, "Q5_K_M")
+    )
+    (ladder,) = ladders(rows)
+    assert ladder.name == "m:8b"
+    q4, q5, q8 = ladder.rungs
+    assert (q4.label, q4.solved, q4.tests) == ("Q4_K_M", 2, 4)
+    assert (q4.lost, q4.gained) == (("t1", "t2"), ("t3",))
+    assert q4.verdict == (
+        "Compared with Q8_0, Q4_K_M uses 3.0 GB less memory, takes 1.00 s per answer instead of "
+        "3.00 s, fails 2 tests that Q8_0 solves and solves 1 test that Q8_0 fails."
+    )
+    assert q5.verdict.endswith("and solves exactly the same tests.")
+    assert q8.verdict is None
+
+
+@pytest.mark.parametrize(
+    ("small", "big", "big_quant"),
+    [
+        ("qwen3:8b", "qwen3:8b-q8_0", "Q8_0"),
+        ("foo:latest", "foo:fp16", "F16"),
+        ("hf.co/x/Y-GGUF:Q4_K_M", "hf.co/x/Y-GGUF:F16", "F16"),
+        ("hf.co/x/Y-GGUF:UD-Q4_K_XL", "hf.co/x/Y-GGUF:BF16", "BF16"),
+        ("a:7b-iq3_xs", "a:7b-q5_1", "Q5_1"),
+    ],
+)
+def test_recognises_the_same_model_by_name(small, big, big_quant):
+    (ladder,) = ladders(model(small, "1") + model(big, "1", quant=big_quant))
+    assert [r.summary.model for r in ladder.rungs] == [small, big]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param(model("b:8b-q8_0", "1", quant="Q8_0"), id="different-model"),
+        pytest.param(model("a:4b-q8_0", "1", quant="Q8_0"), id="different-size"),
+        pytest.param(model("a:8b", "1"), id="same-quant-twice"),
+        pytest.param(model("a:8b-q8_0", "1", quant=None), id="unknown-quant"),
+        pytest.param(
+            model("a:8b-q8_0", "0", quant="Q8_0", error="out of memory"), id="never-answered"
+        ),
+    ],
+)
+def test_no_ladder_without_two_comparable_quants(other):
+    assert ladders(model("a:8b-q4_K_M", "1") + other) == []
+
+
+def test_solved_means_more_than_half_of_the_repeats():
+    big = model("a-q8_0", "1", quant="Q8_0")
+    small = [row("a-q4_0", "t0", i, i == 1, quant="Q4_0") for i in (1, 2)]
+    (ladder,) = ladders(big + small)
+    assert ladder.rungs[0].lost == ("t0",)
+
+
+def test_tests_only_one_quant_ran_are_not_counted_as_lost():
+    (ladder,) = ladders(model("a-q4_0", "1", quant="Q4_0") + model("a-q8_0", "111", quant="Q8_0"))
+    assert ladder.rungs[0].lost == ()
+
+
+def test_two_names_for_one_quant_use_full_names():
+    rows = (
+        model("a:8b", "1", gb=4)
+        + model("a:8b-q4_K_M", "1", gb=5)
+        + model("a:8b-q8_0", "1", quant="Q8_0")
+    )
+    (ladder,) = ladders(rows)
+    assert [r.label for r in ladder.rungs] == ["a:8b", "a:8b-q4_K_M", "Q8_0"]

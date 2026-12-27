@@ -28,7 +28,12 @@ reuses finished results; pass `--no-cache` to measure again.
 
 `quanterpretation report` writes `report.html`: a quality vs. speed chart, a sortable leaderboard,
 pass rates by category, every answer with the reason it passed or failed, and any flaky tests. It's
-one file that works offline.
+one file that works offline. It also answers two questions directly:
+
+- **Which model should I use in X GB?** Type a limit on the page, or pass `--max-memory 8` to get the
+  answer in the terminal too. It picks the most accurate model that fits; ties go to the faster one.
+- **What does a smaller quant cost me?** If you ran one model at two or more quant levels, you'll see
+  the memory and time saved, and exactly which of your tests the smaller one loses or gains.
 
 ```sh
 uv run quanterpretation report                         # latest run

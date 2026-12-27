@@ -127,3 +127,28 @@ def test_runs_saved_before_the_machine_was_recorded_still_render():
 )
 def test_flaky_section(rows, message):
     assert message in page(rows)
+
+
+def test_best_model_section_uses_the_memory_limit():
+    rows = [
+        row("small", memory_bytes=2_000_000_000, passed=True),
+        row("small", "t2", memory_bytes=2_000_000_000, passed=False),
+        row("large", memory_bytes=9_000_000_000),
+        row("large", "t2", memory_bytes=9_000_000_000),
+        row("unknown", memory_bytes=None),
+    ]
+    assert build_context(RUN, rows)["best"].startswith("Use large.")
+    ctx = build_context(RUN, rows, 4.5)
+    assert ctx["best"].startswith("Use small.")
+    assert ctx["data"]["best"]["any"].startswith("Use large.")
+    assert ctx["unmeasured"] == ["unknown"]
+    assert 'value="4.5"' in render_report(RUN, rows, 4.5)
+
+
+def test_quant_section_with_and_without_a_ladder():
+    rows = [
+        row("m-q4_0", "sums", passed=False, quant="Q4_0"),
+        row("m-q8_0", "sums", quant="Q8_0"),
+    ]
+    assert "fails 1 test that Q8_0 solves" in page(rows)
+    assert "Nothing to compare in this run" in page([row()])

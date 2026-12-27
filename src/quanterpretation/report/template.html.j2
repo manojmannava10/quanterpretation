@@ -97,6 +97,12 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .answer h3 { font-size: 15px; margin: 0; }
 pre { margin: 6px 0 0; padding: 12px; border-radius: 8px; background: var(--page); border: 1px solid var(--grid); white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 .why { margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+#best { font-size: 18px; margin-top: 8px; overflow-wrap: anywhere; }
+.limit { margin-top: 12px; }
+#limit { font: inherit; width: 90px; margin: 0 4px 0 8px; padding: 6px 10px; color: var(--ink); background: var(--page); border: 1px solid var(--axis); border-radius: 8px; }
+.note { font-size: 13px; margin-top: 12px; }
+h3.ladder { font-size: 15px; margin: 20px 0 0; overflow-wrap: anywhere; }
+.ids { overflow-wrap: anywhere; min-width: 120px; }
 footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 </style>
 </head>
@@ -130,6 +136,14 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
   {% if missing_models %}
   <p style="margin-top:16px"><b>Incomplete run.</b> No results were saved for {{ missing_models | join(', ') }}.</p>
   {% endif %}
+</section>
+
+<section>
+  <h2>Best model for your memory</h2>
+  <p id="best" aria-live="polite">{{ best }}</p>
+  <p class="limit"><label for="limit">Memory limit</label>
+    <input id="limit" type="number" min="0" step="0.5" inputmode="decimal" placeholder="none" value="{{ '%g' % max_memory_gb if max_memory_gb is not none else '' }}"> GB</p>
+  <p class="sub note">Picks the most accurate model that fits, and the faster one in a tie. Your system and other apps need memory too, so set the limit below your machine's total.{% if unmeasured %} Left out because memory use wasn't measured: {{ unmeasured | join(', ') }}.{% endif %}</p>
 </section>
 
 <section>
@@ -173,6 +187,42 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
     </tbody>
   </table>
   </div>
+</section>
+
+<section>
+  <h2>What smaller quants cost you</h2>
+  {% if ladders %}
+  <p class="sub">The same model at different quant levels. A test counts as solved if more than half of its repeats passed.</p>
+  {% for ladder in ladders %}
+  <h3 class="ladder">{{ ladder.name }}</h3>
+  {% for rung in ladder.rungs if rung.verdict %}
+  <p>{{ rung.verdict }}</p>
+  {% endfor %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th scope="col">Quant</th><th scope="col" class="n">Memory</th><th scope="col" class="n">Time per answer</th><th scope="col" class="n">Tests solved</th><th scope="col">Lost</th><th scope="col">Gained</th></tr></thead>
+    <tbody>
+    {% for rung in ladder.rungs %}
+      <tr>
+        <th scope="row">{{ rung.label }}</th>
+        <td class="n">{{ (rung.summary.memory_bytes / 1e9 if rung.summary.memory_bytes else none) | num('.1f', ' GB') }}</td>
+        <td class="n">{{ rung.summary.median_latency_s | num('.2f', ' s') }}</td>
+        <td class="n">{{ rung.solved }} of {{ rung.tests }}</td>
+        {% if rung.verdict %}
+        <td class="ids">{{ rung.lost | join(', ') or 'none' }}</td>
+        <td class="ids">{{ rung.gained | join(', ') or 'none' }}</td>
+        {% else %}
+        <td class="sub" colspan="2">the others are compared with this one</td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="sub">Nothing to compare in this run. Run one model at two or more quant levels, such as q4_K_M and q8_0, to see what the smaller one gives up.</p>
+  {% endif %}
 </section>
 
 <section>
@@ -366,6 +416,16 @@ function drawChart() {
 drawChart();
 let resizing;
 addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(drawChart, 100); });
+
+// --- best model within a memory limit. The answers are worked out in Python (insights.py). ---
+$("limit").addEventListener("input", () => {
+  const field = $("limit"), limit = field.valueAsNumber, { any, steps } = DATA.best;
+  if (field.validity.badInput) return; // half-typed
+  const fits = steps.filter(([gb]) => gb <= limit);
+  if (Number.isNaN(limit) || !steps.length) $("best").textContent = any;
+  else if (fits.length) $("best").textContent = fits[fits.length - 1][1];
+  else $("best").textContent = `Nothing useful fits in ${limit} GB. The smallest option needs ${steps[0][0].toFixed(1)} GB.`;
+});
 
 // --- sortable leaderboard ---
 const board = $("leaderboard");

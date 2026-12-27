@@ -86,6 +86,7 @@ quanterpretation/
 │   ├── config.py         # pydantic models for the suite YAML
 │   ├── runner.py         # loops models × tests × repeats, warm-up, timing
 │   ├── metrics.py        # aggregation, quality-per-minute, Pareto frontier
+│   ├── insights.py       # best model within a memory limit, quant ladder
 │   ├── store.py          # SQLite schema + read/write
 │   ├── backends/
 │   │   ├── base.py       # Backend protocol + GenerationResult dataclass
@@ -297,6 +298,7 @@ quanterpretation run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
                           [--backend ollama|llamacpp] [--url URL]
                           [--db PATH] [--no-cache]
 quanterpretation report [RUN_ID] [--out report.html] [--open]   # default: latest run
+                          [--max-memory GB]     # best model within a limit
 quanterpretation compare RUN_A RUN_B            # e.g. same suite, different machines
 quanterpretation init                           # copy starter suite into cwd
 ```
@@ -315,6 +317,8 @@ Make it a single self-contained file. It should be clean and readable, look good
 4. **Category breakdown:** heatmap of models × categories by pass rate.
 5. **Test × model grid:** pass/fail cells. Clicking a cell shows the model's output and the scorer's `detail`.
 6. **Flaky tests:** a list of tests whose result changed between repeats.
+7. **Best model for your memory:** a one-line answer for a memory limit the reader can change. Picks the highest pass rate that fits; ties go to the lower median latency. Models with nothing right or no memory reading are never picked.
+8. **Quant ladder:** the same model at different quant levels, each compared with the largest: memory, time, and which tests it loses or gains. A test counts as solved if more than half of its repeats passed. Models are matched by name with the quant suffix removed.
 
 ---
 
