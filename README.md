@@ -48,14 +48,22 @@ reuses finished results; pass `--no-cache` to measure again.
 > **Warning:** `python_tests` checks run code written by the model on your machine. They use a temp
 > folder, `python -I` and a timeout, but this is **not a security sandbox**. The code runs as you.
 
-## The starter suite
+## Ready-made suites
 
-`quanterpretation init` gives you 15 ready-made tests: extraction, JSON output, coding, reasoning and
-following instructions. Some are easy and some are hard, so weak and strong models get different
-scores. It never replaces a `starter.yaml` you've already edited.
+| Command | Tests |
+|---|---|
+| `quanterpretation init` | **starter**: 15 general tests. Extraction, JSON output, coding, reasoning, following instructions |
+| `quanterpretation init developer` | 13 tests: fixing bugs, writing functions, SQL, reading logs and errors |
+| `quanterpretation init support` | 14 tests: sorting tickets, applying a refund policy, answering from a help page, replies |
+| `quanterpretation init office` | 14 tests: meeting notes, invoices, calendars, expenses, short messages |
+| `quanterpretation init analyst` | 14 tests: SQL, small data functions, reading tables, statistics |
 
-It shows how models do on our questions, not on your work. For an answer you can rely on, swap in
-prompts you really use. The comments at the top of the file explain the four kinds of check it uses.
+Each one copies a YAML file into your folder for you to run and edit, and never replaces one you've
+already edited. Some tests are easy and some are hard, so weak and strong models get different
+scores. For scale, a 3B model passes about 35% to 50% of the job suites.
+
+They show how models do on our questions, not on your work. For an answer you can rely on, swap in
+prompts you really use. The comments at the top of `starter.yaml` explain the kinds of check.
 
 ## Letting a model judge
 

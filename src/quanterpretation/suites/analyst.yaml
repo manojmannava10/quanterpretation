@@ -1,0 +1,271 @@
+# Data analyst suite: SQL, small data functions, reading tables, and drawing the right conclusion.
+#
+#   quanterpretation run analyst.yaml --all
+#   quanterpretation report --open
+#
+# It shows how models do on these questions, not on your work. For answers you can rely on,
+# swap in prompts you really use. starter.yaml (`quanterpretation init`) explains each kind of check.
+# python_tests checks run the model's code on your machine, NOT in a sandbox.
+suite: analyst
+defaults:
+  temperature: 0
+  seed: 42
+  max_tokens: 768
+  num_ctx: 4096
+  repeats: 3        # run each test 3 times, to spot answers that change
+  timeout_s: 120
+
+tests:
+  # --- sql: each query is run on a small SQLite database ---
+
+  - id: sql-monthly-sales
+    category: sql
+    prompt: |
+      SQLite table: sales(id, sold_on, amount, refunded). sold_on is text like '2026-03-31', and
+      refunded is 1 or 0.
+
+      Write a query that returns each month as 'YYYY-MM' with its total amount, oldest month first.
+      Leave out refunded sales. Reply with only Python code in this form: QUERY = """your SQL"""
+    check:
+      type: python_tests
+      tests: |
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.executescript("""
+            CREATE TABLE sales(id INTEGER, sold_on TEXT, amount INTEGER, refunded INTEGER);
+            INSERT INTO sales VALUES (1, '2026-02-03', 40, 0), (2, '2025-12-31', 10, 0),
+                (3, '2026-02-20', 5, 0), (4, '2026-02-21', 100, 1), (5, '2026-01-09', 7, 0);
+        """)
+        rows = db.execute(QUERY).fetchall()
+        assert rows == [("2025-12", 10), ("2026-01", 7), ("2026-02", 45)], rows
+
+  - id: sql-latest-status
+    category: sql
+    prompt: |
+      SQLite table: status_changes(customer, changed_at, status). changed_at is text like
+      '2026-03-31 14:05'. A customer never has two changes at the same time.
+
+      Write a query that returns each customer and their most recent status, sorted by customer.
+      Return only those two columns. Reply with only Python code in this form:
+      QUERY = """your SQL"""
+    check:
+      type: python_tests
+      tests: |
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.executescript("""
+            CREATE TABLE status_changes(customer TEXT, changed_at TEXT, status TEXT);
+            INSERT INTO status_changes VALUES
+                ('Juno', '2026-03-02 10:00', 'trial'), ('Juno', '2026-03-09 09:00', 'active'),
+                ('Acme', '2026-03-09 08:00', 'cancelled'), ('Acme', '2026-01-05 12:00', 'trial'),
+                ('Acme', '2026-02-01 12:00', 'paused'), ('Bolt', '2026-03-01 07:30', 'trial');
+        """)
+        rows = db.execute(QUERY).fetchall()
+        assert rows == [("Acme", "cancelled"), ("Bolt", "trial"), ("Juno", "active")], rows
+
+  - id: sql-never-sold
+    category: sql
+    prompt: |
+      SQLite tables:
+        products(id, name)
+        sales(id, product_id, sold_on)    product_id is NULL for gift cards
+      sold_on is text like '2026-03-31'.
+
+      Write a query that returns the names of the products that weren't sold in 2026, sorted by
+      name. Reply with only Python code in this form: QUERY = """your SQL"""
+    check:
+      type: python_tests
+      tests: |
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.executescript("""
+            CREATE TABLE products(id INTEGER, name TEXT);
+            CREATE TABLE sales(id INTEGER, product_id INTEGER, sold_on TEXT);
+            INSERT INTO products VALUES (1, 'Vase'), (2, 'Lamp'), (3, 'Clock'), (4, 'Rug');
+            INSERT INTO sales VALUES (1, 1, '2025-11-02'), (2, 2, '2026-01-15'),
+                (3, NULL, '2026-02-01'), (4, 4, '2025-12-31'), (5, 4, '2026-01-01');
+        """)
+        rows = db.execute(QUERY).fetchall()
+        assert rows == [("Clock",), ("Vase",)], rows
+
+  # --- coding: plain Python, no pandas ---
+
+  - id: sum-by-region
+    category: coding
+    prompt: |
+      Write a Python function sum_by_region(text). text is a string with CSV data, not a file name.
+      Its header is region,amount. Return a dict with the total amount for each region, as numbers.
+      Amounts can have thousands separators, like "1,200.50" in double quotes. Skip rows where the
+      amount is empty. Use only the standard library. Code only.
+    check:
+      type: python_tests
+      tests: |
+        text = 'region,amount\nNorth,100\nSouth,"1,200.50"\nNorth,\nNorth,"2,000"\nSouth,0.25\n'
+        assert sum_by_region(text) == {"North": 2100, "South": 1200.75}
+        assert sum_by_region("region,amount\n") == {}
+
+  - id: rolling-average
+    category: coding
+    prompt: |
+      Write a Python function rolling_average(values, window). It returns a list as long as values,
+      where each item is the average of that value and the ones just before it, `window` values at
+      most. At the start, where there are fewer, average the ones there are. For example,
+      rolling_average([2, 4, 6, 8], 2) returns [2, 3, 5, 7]. Use only the standard library. Code only.
+    check:
+      type: python_tests
+      tests: |
+        def close(got, want):
+            return len(got) == len(want) and all(abs(g - w) < 1e-9 for g, w in zip(got, want))
+        assert close(rolling_average([2, 4, 6, 8], 2), [2, 3, 5, 7])
+        assert close(rolling_average([3, 6, 9, 0], 3), [3, 4.5, 6, 5])
+        assert close(rolling_average([1, 2], 5), [1, 1.5])
+        assert close(rolling_average([5, 7], 1), [5, 7])
+        assert close(rolling_average([], 3), [])
+
+  # --- reading-tables ---
+
+  - id: count-late-orders
+    category: reading-tables
+    prompt: |
+      How many orders from Norway were over $100 and arrived late?
+
+      order | country | amount | late
+      1     | Norway  | 140    | yes
+      2     | Sweden  | 210    | yes
+      3     | Norway  | 90     | yes
+      4     | Norway  | 310    | no
+      5     | Norway  | 105    | yes
+      6     | Denmark | 180    | no
+      7     | Norway  | 100    | yes
+      8     | Norway  | 260    | yes
+
+      Finish with one line in this form: Answer: <number>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*3[\s*.]*\Z'
+
+  - id: fastest-growth
+    category: reading-tables
+    prompt: |
+      Which product's sales grew by the largest percentage?
+
+      product | last year | this year
+      Lamp    | 200       | 260
+      Chair   | 1500      | 1800
+      Rug     | 40        | 58
+      Desk    | 900       | 1170
+
+      Finish with one line in this form: Answer: <product>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*Rug[\s*.]*\Z'
+
+  - id: wrong-total
+    category: reading-tables
+    prompt: |
+      In every row, total should be units times price. Which row is wrong?
+
+      row | units | price | total
+      A   | 12    | 2.50  | 30.00
+      B   | 8     | 4.25  | 34.00
+      C   | 20    | 1.75  | 35.00
+      D   | 15    | 3.20  | 46.00
+      E   | 6     | 7.50  | 45.00
+
+      Finish with one line in this form: Answer: <letter>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*(row )?D[\s*.]*\Z'
+
+  - id: clean-rows
+    category: reading-tables
+    prompt: |
+      Turn these rows into a JSON list of {"city": string, "amount": number, "date": "YYYY-MM-DD"}.
+      Amounts use a dot for thousands and a comma for decimals. Dates are day/month/year. Write city
+      names with a capital letter, and leave out the total. JSON only.
+
+      Berlin ; € 1.200,50 ; 3/4/2026
+      paris ; € 980 ; 12/4/2026
+      ROME ; € 2.050 ; 30/3/2026
+      Total ; € 4.230,50 ;
+    check:
+      type: json_schema
+      extract: true
+      schema:
+        type: array
+        const:
+          - {city: Berlin, amount: 1200.5, date: "2026-04-03"}
+          - {city: Paris, amount: 980, date: "2026-04-12"}
+          - {city: Rome, amount: 2050, date: "2026-03-30"}
+
+  # --- statistics: working is allowed, only the last line is checked ---
+
+  - id: percent-change
+    category: statistics
+    prompt: |
+      A newsletter went from 640 readers to 800. By what percentage did it grow?
+
+      Finish with one line in this form: Answer: <number>%
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*25(\.0+)?\s*%?[\s*.]*\Z'
+
+  - id: median
+    category: statistics
+    prompt: |
+      What is the median of these delivery times, in days? 14, 3, 22, 9, 17, 5
+
+      Finish with one line in this form: Answer: <number>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*11\.5( days)?[\s*.]*\Z'
+
+  - id: overall-rate
+    category: statistics
+    prompt: |
+      Our site had 200 visitors from ads, and 10% of them bought something. It had 800 visitors from
+      search, and 5% of them bought something. What percentage of all these visitors bought something?
+
+      Finish with one line in this form: Answer: <number>%
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*6(\.0+)?\s*%?[\s*.]*\Z'
+
+  - id: supported-claim
+    category: statistics
+    prompt: |
+      month | ad spend | sales
+      Jan   | 10       | 100
+      Feb   | 20       | 120
+      Mar   | 20       | 150
+      Apr   | 10       | 110
+
+      Which one of these claims does the table prove?
+      A: Spending more on ads caused the higher sales.
+      B: Sales went up every month.
+      C: Doubling the ad spend doubles sales.
+      D: Both months with an ad spend of 20 had higher sales than both months with 10.
+
+      Finish with one line in this form: Answer: <letter>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*D\b[^\n]*\Z'
+
+  # --- writing ---
+
+  - id: headline-number
+    category: writing
+    prompt: |
+      Write one sentence for a report: sign-ups were 480 in March and 600 in April. Give the
+      percentage change and the April number. Use at most 20 words. Reply with only the sentence.
+    check:
+      type: regex
+      flags: [i]
+      pattern: '\A(?=[^\n]*\b25(\.0)?\s?(%|percent|per cent))(?=[^\n]*\b600\b)(?![^\n]*[.!?]\s+\S)\s*\S+( +\S+){0,19}\s*\Z'

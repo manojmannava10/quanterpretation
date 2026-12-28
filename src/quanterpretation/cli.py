@@ -89,7 +89,10 @@ def _fmt(value: float | None, spec: str) -> str:
 @app.command()
 def init(
     preset: Annotated[
-        str, typer.Argument(help="Ready-made suite to copy.", metavar="[PRESET]")
+        str,
+        typer.Argument(
+            help=f"Ready-made suite to copy: {', '.join(preset_names())}.", metavar="[PRESET]"
+        ),
     ] = DEFAULT_PRESET,
 ) -> None:
     """Copy a ready-made test suite into this folder, to run now and edit later."""

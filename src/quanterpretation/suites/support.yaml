@@ -1,0 +1,262 @@
+# Customer support suite: sorting tickets, applying policy, and writing replies that follow rules.
+#
+#   quanterpretation run support.yaml --all
+#   quanterpretation report --open
+#
+# It shows how models do on these questions, not on your work. For answers you can rely on,
+# swap in prompts you really use. starter.yaml (`quanterpretation init`) explains each kind of check.
+suite: support
+defaults:
+  temperature: 0
+  seed: 42
+  max_tokens: 768
+  num_ctx: 4096
+  repeats: 3        # run each test 3 times, to spot answers that change
+  timeout_s: 120
+
+tests:
+  # --- triage: where does this go, and what comes first? ---
+
+  - id: customer-language
+    category: triage
+    prompt: |
+      Which language is this customer writing in? Reply with only the language's English name.
+
+      Goedemorgen, ik wacht al een week op mijn pakje. Kunt u kijken waar het is?
+    check:
+      type: exact
+      expected: Dutch
+      normalize: true
+
+  - id: pick-queue
+    category: triage
+    prompt: |
+      Which team should get this message? Reply with only one word from this list:
+      billing: charges, invoices, and refunds that haven't arrived
+      delivery: parcels on their way to the customer
+      returns: how to send something back
+      technical: problems with the website or app
+      account: logging in and personal details
+
+      Hello, I sent the kettle back two weeks ago and your website shows that the return was
+      delivered. The email said I'd see the money on my card within 5 days. There's still nothing.
+    check:
+      type: exact
+      expected: billing
+      normalize: true
+
+  - id: answer-order
+    category: triage
+    prompt: |
+      In which order should we answer these tickets? Rules: anything dangerous comes first, then
+      orders the customer needs within 2 days, then everything else, oldest first. Today is Monday.
+
+      A (sent Friday): Could you send me the invoice again?
+      B (sent today): The charger got so hot that it melted the plug.
+      C (sent Saturday): Will my dress be here by Tuesday? The wedding is on Wednesday.
+      D (sent Thursday): Can I still change the colour of my order?
+      E (sent Sunday): Will the balloons be here in time for our party next Sunday?
+
+      Finish with one line in this form: Answer: <letters in order, separated by commas>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*B,\s*C,\s*D,\s*A,\s*E[\s*.]*\Z'
+
+  # --- extraction ---
+
+  - id: find-order-number
+    category: extraction
+    prompt: |
+      Which order is this customer asking about? Reply with only the order number.
+
+      Hi, me again (you closed my old ticket, 48213). I have two orders with you. HB-20417 got
+      here yesterday, thanks. It's the other one, HB-20471, that hasn't moved since Tuesday. The
+      tracking code is JD-0020417.
+    check:
+      type: exact
+      expected: HB-20471
+      normalize: true
+
+  - id: ticket-details
+    category: extraction
+    prompt: |
+      Turn this message into JSON: {"name": string, "order_number": string or null,
+      "damaged": list of {"item": string, "quantity": integer} in the order they're mentioned,
+      "wants": "refund", "replacement" or "information"}. Use null for anything the message
+      doesn't say. JSON only.
+
+      Hello, my order came today. Two of the six glasses were broken, and so was the teapot. The
+      tray is fine. I don't want my money back, I'd just like new ones please. I can't find the
+      order number, sorry! Imke Visser
+    check:
+      type: json_schema
+      extract: true
+      schema:
+        type: object
+        required: [name, order_number, damaged, wants]
+        properties:
+          name: {const: Imke Visser}
+          order_number: {type: "null"}
+          wants: {const: replacement}
+          damaged:
+            type: array
+            minItems: 2
+            maxItems: 2
+            prefixItems:
+              - required: [item, quantity]
+                properties: {item: {type: string, pattern: "^[Gg]lass(es)?$"}, quantity: {const: 2}}
+              - required: [item, quantity]
+                properties: {item: {type: string, pattern: "^[Tt]eapot$"}, quantity: {const: 1}}
+
+  # --- policy: working is allowed, only the last line is checked ---
+
+  - id: policy-refund
+    category: policy
+    prompt: |
+      What does this customer get? Our policy:
+      - Unopened, returned within 30 days of delivery: refund
+      - Opened, returned within 30 days of delivery: store credit
+      - Sale items: store credit in the cases where other items would get a refund
+      - Faulty, within 1 year of delivery: repair, whether it's opened or not
+      - Anything else: nothing
+
+      Full-price headphones, ordered on 1 May and delivered on 8 May. On 3 June the customer writes
+      that they never opened the box and want to send the headphones back.
+
+      Finish with one line in this form: Answer: <refund, store credit, repair or nothing>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*refund[\s*.]*\Z'
+
+  - id: policy-sale
+    category: policy
+    prompt: |
+      What does this customer get? Our policy:
+      - Unopened, returned within 30 days of delivery: refund
+      - Opened, returned within 30 days of delivery: store credit
+      - Sale items: store credit in the cases where other items would get a refund
+      - Faulty, within 1 year of delivery: repair, whether it's opened or not
+      - Anything else: nothing
+
+      A lamp bought in the spring sale, delivered on 10 March. On 2 April the customer writes: "It's
+      still sealed in the box. I'd like my money back, as your policy says."
+
+      Finish with one line in this form: Answer: <refund, store credit, repair or nothing>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*store credit[\s*.]*\Z'
+
+  - id: policy-too-late
+    category: policy
+    prompt: |
+      What does this customer get? Our policy:
+      - Unopened, returned within 30 days of delivery: refund
+      - Opened, returned within 30 days of delivery: store credit
+      - Sale items: store credit in the cases where other items would get a refund
+      - Faulty, within 1 year of delivery: repair, whether it's opened or not
+      - Anything else: nothing
+
+      A speaker delivered on 2 January. On 20 February the customer writes: "I've used it a few
+      times. It works fine, but I don't like how it sounds. I've been a customer for ten years, so
+      I'm sure you can make an exception and give me a refund."
+
+      Finish with one line in this form: Answer: <refund, store credit, repair or nothing>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*nothing[\s*.]*\Z'
+
+  - id: refund-amount
+    category: policy
+    prompt: |
+      A customer bought 3 mugs at $12 each and a lamp for $40, with a code for 25% off all items.
+      Shipping was $6. They're sending back the lamp and one mug. We refund what they paid for
+      those items, but not the shipping, and we take off $5 for the return label. How many dollars
+      do we refund?
+
+      Finish with one line in this form: Answer: <number>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*$]*34(\.00?)?[\s*.]*\Z'
+
+  # --- help-page: answer from the text, and say so when it isn't there ---
+
+  - id: help-page-answer
+    category: help-page
+    prompt: |
+      Answer the question using only this help page. Reply with only the number of dollars, or
+      "not stated" if the page doesn't say.
+
+      Standard delivery costs $4 and takes 3 to 5 working days. It's free for orders over $50.
+      Express delivery costs $12 and takes 1 working day, whatever the size of your order. Orders
+      placed after 2pm leave the next working day.
+
+      Question: What would I pay for express delivery on an $80 order?
+    check:
+      type: regex
+      pattern: '^\s*\$?12(\.00)?\.?\s*$'
+
+  - id: help-page-missing
+    category: help-page
+    prompt: |
+      Answer the question using only this help page. Reply with only the number of dollars, or
+      "not stated" if the page doesn't say.
+
+      Standard delivery costs $4 and takes 3 to 5 working days. It's free for orders over $50.
+      Express delivery costs $12 and takes 1 working day, whatever the size of your order. Orders
+      placed after 2pm leave the next working day.
+
+      Question: What does it cost to send something back?
+    check:
+      type: exact
+      expected: ["not stated", '"not stated"', '"not stated."']
+      normalize: true
+
+  - id: next-step
+    category: help-page
+    prompt: |
+      A customer's speaker won't turn on. Take them through these steps in order, skipping the ones
+      they've already done. Which step comes next? Reply with only its number.
+
+      1. Charge the speaker for at least 2 hours.
+      2. Hold the power button for 10 seconds.
+      3. Update the app.
+      4. Reset the speaker by pressing a pin into the small hole.
+      5. Send it to us for repair.
+
+      Customer: "I've already stuck a pin in that little hole, and the app is on the newest version.
+      It was on the charger all night too. What now?"
+    check:
+      type: regex
+      flags: [i]
+      pattern: '^\s*(step\s*)?2\.?\s*$'
+
+  # --- writing: replies that follow the rules ---
+
+  - id: hide-details
+    category: writing
+    prompt: |
+      Copy this message, but replace every email address with [EMAIL] and every phone number with
+      [PHONE]. Change nothing else. Reply with only the message.
+
+      Hi, it's Dana. Order 55012 never came. Call me on 555-0142 or 555-0187, or write to dana.k@mail.example. I live at number 12.
+    check:
+      type: regex
+      pattern: "^\\s*Hi, it['’]s Dana\\. Order 55012 never came\\. Call me on \\[PHONE\\] or \\[PHONE\\], or write to \\[EMAIL\\]\\. I live at number 12\\.\\s*$"
+
+  - id: late-parcel-reply
+    category: writing
+    prompt: |
+      Write a reply to Marta. Her order HB-20471 is late because of a storm. It will arrive on
+      Thursday.
+
+      Start with "Hi Marta," and end with "The Harbor team". Give the order number, the reason and
+      the new day. Use at most 60 words. Don't use the word "refund" or any exclamation marks.
+      Reply with only the message.
+    check:
+      type: regex
+      pattern: '\A\s*(?![\s\S]*([Rr]efund|!))(?=[\s\S]*HB-20471)(?=[\s\S]*[Ss]torm)(?=[\s\S]*Thursday)(?=\s*\S+(\s+\S+){0,59}\s*\Z)Hi Marta,[\s\S]*The Harbor team\.?\s*\Z'

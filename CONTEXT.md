@@ -333,19 +333,27 @@ Make it a single self-contained file. It should be clean and readable, look good
 
 ---
 
-## 13. Starter suite (`src/quanterpretation/suites/starter.yaml`)
+## 13. Ready-made suites (`src/quanterpretation/suites/`)
 
-About 15 tests across 5 categories, all automatically checkable without an LLM judge:
+**`starter.yaml`**: about 15 tests across 5 categories, all automatically checkable without an LLM judge:
 - **extraction** (3): numbers, dates, and names from messy text → `regex`/`exact`
 - **structured-output** (3): JSON with a schema → `json_schema`
 - **coding** (4): small Python functions → `python_tests`
 - **reasoning** (3): short arithmetic and logic puzzles with one right answer → `exact`
 - **instruction-following** (2): "reply in exactly 3 bullet points" style → `regex`
 
-Rules for this and future presets (suites by job come later; each is one more YAML file in that folder):
+**Suites by job**, 13 or 14 tests each, all checked without an LLM judge:
+- **developer**: bug fixing, coding, patterns and SQL, debugging, everyday jobs like commit messages
+- **support**: triage, extraction, applying a policy, answering from a help page, replies
+- **office**: paperwork, scheduling, numbers, short messages
+- **analyst**: SQL, coding, reading tables, statistics, a one-line finding
+
+SQL is checked by asking for `QUERY = """..."""` and running it on an in-memory SQLite database in a `python_tests` check.
+
+Rules for these and future presets (each is one more YAML file in that folder):
 - Mix easy and hard tests. If a 3B model gets nearly everything right, the suite can't separate better models.
 - Reasoning tests let the model show its working and check only a final `Answer:` line.
-- Every test needs right and wrong sample answers in `tests/test_presets.py`, to prove its check is fair.
+- Every test needs right and wrong sample answers in `tests/preset_answers/SUITE.py`, to prove its check is fair.
 - Try it on real models and read the failed answers before shipping it.
 
 ---
@@ -372,6 +380,8 @@ Built in three parts, each tested and committed separately:
 1. **Easier to start: done.** Starter suite (§13) and `init` command.
 2. **More features: done.** `compare` command, `llm_judge` scorer, llama.cpp backend.
 3. **Release: in progress (not on PyPI yet).** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
+
+**After M4: suites by job: done.** Developer, support, office and analyst (§13). More jobs can follow.
 
 **Stretch:** cloud API backends for local-vs-cloud comparison, a sweep over context lengths, and quantisation "quality cliff" detection (flagging where quality drops sharply between quant levels; the quant ladder in §12 already shows the differences).
 

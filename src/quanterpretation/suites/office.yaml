@@ -1,0 +1,250 @@
+# Office suite: notes, calendars, invoices, expenses and short messages.
+#
+#   quanterpretation run office.yaml --all
+#   quanterpretation report --open
+#
+# It shows how models do on these questions, not on your work. For answers you can rely on,
+# swap in prompts you really use. starter.yaml (`quanterpretation init`) explains each kind of check.
+suite: office
+defaults:
+  temperature: 0
+  seed: 42
+  max_tokens: 768
+  num_ctx: 4096
+  repeats: 3        # run each test 3 times, to spot answers that change
+  timeout_s: 120
+
+tests:
+  # --- paperwork: turn messy text into something tidy ---
+
+  - id: action-items
+    category: paperwork
+    prompt: |
+      Who does what, and by when? Reply with JSON that has the keys "contract", "venue" and
+      "agenda". Each one is {"owner": first name, "due": "YYYY-MM-DD" or null}. JSON only.
+
+      Team meeting, Monday 2 March 2026
+      - Priya sends the client the contract by Friday.
+      - Tom books the venue. The deadline is Wednesday.
+      - Lena will write the agenda, no rush.
+      - We might redo the website one day.
+      - Tom is away from tomorrow, so Priya takes over his task. Same deadline.
+    check:
+      type: json_schema
+      extract: true
+      schema:
+        type: object
+        required: [contract, venue, agenda]
+        properties:
+          contract: {const: {owner: Priya, due: "2026-03-06"}}
+          venue: {const: {owner: Priya, due: "2026-03-04"}}
+          agenda: {const: {owner: Lena, due: null}}
+
+  - id: invoice-details
+    category: paperwork
+    prompt: |
+      Turn this invoice into JSON: {"number": string, "date": "YYYY-MM-DD", "due_date":
+      "YYYY-MM-DD", "amount_due": number}. JSON only.
+
+      Falk Furniture                      Invoice 2026/0318
+      Your order 77120                    12 March 2026
+      4 chairs at 85.00                   340.00
+      Delivery                             25.00
+      VAT 20%                              73.00
+      Total                               438.00
+      Deposit received, thank you        -100.00
+      Please pay the balance within 30 days of the invoice date.
+    check:
+      type: json_schema
+      extract: true
+      schema:
+        type: object
+        required: [number, date, due_date, amount_due]
+        properties:
+          number: {enum: ["2026/0318", "Invoice 2026/0318"]}
+          date: {const: "2026-03-12"}
+          due_date: {const: "2026-04-11"}
+          amount_due: {const: 338}
+
+  - id: contacts-csv
+    category: paperwork
+    prompt: |
+      Turn this into CSV with the header name,company,phone and one line per person, in the order
+      they're mentioned. Leave the company empty if there isn't one. Put a value in double quotes
+      only if it contains a comma. CSV only.
+
+      I met Rosa Diaz of Baker & Sons, Ltd. Her number is 555-0110. Ed Moss was there too. He works
+      for himself, and you can reach him on 555-0199.
+    check:
+      type: regex
+      pattern: '\A\s*(```\w*\s*)?name,company,phone\s*\nRosa Diaz,"Baker & Sons, Ltd\.?",555-0110\s*\nEd Moss,,555-0199\s*(```\s*)?\Z'
+
+  - id: tidy-names
+    category: paperwork
+    prompt: |
+      Tidy up this guest list. Write each name as First Last with normal capital letters, one per
+      line, sorted by last name. List each person once. Reply with only the names.
+
+      OKAFOR, Ngozi
+      liam byrne
+      Chen, Mei
+      sara LUND
+      Byrne, Liam
+    check:
+      type: regex
+      pattern: '\A\s*Liam Byrne\s*\nMei Chen\s*\nSara Lund\s*\nNgozi Okafor\s*\Z'
+
+  - id: sort-files
+    category: paperwork
+    prompt: |
+      Put these letters in order of date, oldest first.
+
+      A: 3 February 2026
+      B: 2025-12-30
+      C: January 15, 2026
+      D: 03/01/2026 (day/month/year)
+      E: 1 Feb 2026
+
+      Finish with one line in this form: Answer: <letters in order, separated by commas>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*B,\s*D,\s*C,\s*E,\s*A[\s*.]*\Z'
+
+  # --- scheduling ---
+
+  - id: meeting-details
+    category: scheduling
+    prompt: |
+      Turn this into JSON: {"with": first name, "date": "YYYY-MM-DD", "start": "HH:MM",
+      "place": string}. Use the 24-hour clock. JSON only.
+
+      Hi, it's Karim. Great to see you on 5 May 2026! I've booked us a table at Cafe Luna for half
+      past three in the afternoon.
+    check:
+      type: json_schema
+      extract: true
+      schema:
+        type: object
+        required: [with, date, start, place]
+        properties:
+          with: {const: Karim}
+          date: {const: "2026-05-05"}
+          start: {const: "15:30"}
+          place: {const: Cafe Luna}
+
+  - id: final-room
+    category: scheduling
+    prompt: |
+      Which room is the board meeting in? Reply with only the name of the room.
+
+      From Kim, Tuesday 16:05: The projector in Birch is broken, so we'll go back to the room we had first.
+      From Kim, Tuesday 11:30: Aspen is taken after all. Let's use Birch.
+      From Kim, Monday 14:20: Cedar is a bit small for ten people, so I've moved us to Aspen.
+      From Kim, Monday 09:00: The board meeting is on Thursday at 10:00 in Cedar.
+    check:
+      type: exact
+      expected: Cedar
+      normalize: true
+
+  - id: free-hour
+    category: scheduling
+    prompt: |
+      Ana, Bo and Cy need one hour together today, between 9:00 and 17:00. What is the earliest time
+      they can start?
+
+      Ana is busy 9:00-10:30 and 13:00-14:00.
+      Bo is busy 9:30-11:00, 12:00-12:30 and 15:00-16:00.
+      Cy is busy 11:30-13:00.
+
+      Finish with one line in this form: Answer: <HH:MM>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*14:00[\s*.]*\Z'
+
+  - id: time-zones
+    category: scheduling
+    prompt: |
+      A call starts at 10:30 in New York. London is 5 hours ahead of New York, and Tokyo is 9 hours
+      ahead of London. What time does the call start in Tokyo? Use the 24-hour clock.
+
+      Finish with one line in this form: Answer: <HH:MM>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*0?0:30[\s*.]*\Z'
+
+  # --- numbers: working is allowed, only the last line is checked ---
+
+  - id: expense-claim
+    category: numbers
+    prompt: |
+      How many dollars can this person claim? The rules: hotels are paid in full, food is paid up to
+      $30 a day, alcohol is never paid, and taxis are paid only with a receipt.
+
+      Monday: hotel $120, lunch $14, dinner $30 (of which $8 was wine), taxi $18 with a receipt.
+      Tuesday: lunch $12, taxi $15, receipt lost.
+
+      Finish with one line in this form: Answer: <number>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*$]*180(\.00?)?[\s*.]*\Z'
+
+  - id: leave-days
+    category: numbers
+    prompt: |
+      Staff get 24 days of leave for a full calendar year, or 2 days for each month they work. Noor
+      started on 1 April and works Monday to Friday. In July Noor took one whole week off, and the
+      Monday of that week was a public holiday, which doesn't count as leave. In September Noor took
+      three half days. How many days does Noor have left until the end of December?
+
+      Finish with one line in this form: Answer: <number>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*12\.5( days)?[\s*.]*\Z'
+
+  # --- writing: short messages that follow the rules ---
+
+  - id: fill-template
+    category: writing
+    prompt: |
+      Fill in this template with the details below. Reply with only the finished text.
+
+      Dear {title} {last name},
+      Your appointment is on {date} at {time} in {room}.
+
+      Details: Eva Novak is a doctor (Dr). She's coming on 3 June, to room 2B. It was going to be
+      at 13:00, but she asked for 14:30.
+    check:
+      type: regex
+      pattern: '\A\s*Dear Dr\.? Novak,\s*Your appointment is on 3 June at 14:30 in [Rr]oom 2B\.\s*\Z'
+
+  - id: short-notice
+    category: writing
+    prompt: |
+      Shorten this notice to at most 25 words. Keep the date, the time and the place. Reply with only
+      the short notice.
+
+      We would like to let everyone know that, as part of our yearly safety programme, there is going
+      to be a fire drill in the main building on 14 May. It is planned to begin at 10:15, and when you
+      hear the alarm we kindly ask all of you to walk to the car park and wait there until somebody
+      tells you that you can go back inside.
+    check:
+      type: regex
+      flags: [i]
+      pattern: '\A(?=[\s\S]*(14(th)? (of )?May|May 14))(?=[\s\S]*10:15)(?=[\s\S]*(main building|car park))(?=[\s\S]*(drill|alarm))\s*\S+(\s+\S+){0,24}\s*\Z'
+
+  - id: subject-line
+    category: writing
+    prompt: |
+      Write a subject line for this email. Use 3 to 6 words, include the word "Friday", and don't use
+      any punctuation. Reply with only the subject line.
+
+      Hi all, the office kitchen will be closed this Friday while the new fridge goes in. Please take
+      your food home on Thursday evening. Thanks, Jo
+    check:
+      type: regex
+      pattern: '\A(?=[^\n]*\bFriday\b)\s*\w+( \w+){2,5}\s*\Z'
