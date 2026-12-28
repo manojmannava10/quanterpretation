@@ -4,7 +4,8 @@ Which local LLM, at which quantisation, gives the best results on **your** tasks
 hardware? Quanterpretation runs your own YAML test prompts against Ollama models and records
 answer quality, speed and memory.
 
-> Status: milestone 3 (scorers, metrics and the HTML report). See `CONTEXT.md` for the full spec and roadmap.
+> Status: milestones 1 to 3 are done (running suites, scoring, metrics and the HTML report).
+> Milestone 4 is next: a starter suite, more features and a PyPI release. See `CONTEXT.md` for the full spec and roadmap.
 
 ## Quick start
 

@@ -82,28 +82,33 @@ quanterpretation/
 ├── README.md
 ├── src/quanterpretation/
 │   ├── __init__.py
-│   ├── cli.py            # typer app: models, run, report, compare
+│   ├── cli.py            # typer app: models, run, report (compare and init: M4)
 │   ├── config.py         # pydantic models for the suite YAML
 │   ├── runner.py         # loops models × tests × repeats, warm-up, timing
 │   ├── metrics.py        # aggregation, quality-per-minute, Pareto frontier
 │   ├── insights.py       # best model within a memory limit, quant ladder
 │   ├── store.py          # SQLite schema + read/write
+│   ├── environment.py    # machine specs saved with each run
 │   ├── backends/
 │   │   ├── base.py       # Backend protocol + GenerationResult dataclass
 │   │   ├── ollama.py
-│   │   └── llamacpp.py
+│   │   └── llamacpp.py   # M4
 │   ├── scorers/
 │   │   ├── base.py       # Scorer protocol + ScoreResult
 │   │   ├── exact.py
 │   │   ├── regex.py
 │   │   ├── json_schema.py
 │   │   ├── python_tests.py
-│   │   └── llm_judge.py
+│   │   ├── extract.py    # pulls code or JSON out of an answer
+│   │   └── llm_judge.py  # M4
 │   └── report/
 │       ├── render.py
-│       └── template.html.j2
+│       ├── template.html.j2
+│       └── plotly-basic.min.js  # vendored chart library
 ├── suites/
-│   └── starter.yaml      # bundled starter suite
+│   ├── smoke.yaml        # quick check
+│   ├── mixed.yaml        # harder, uses every scorer
+│   └── starter.yaml      # bundled starter suite (M4)
 └── tests/                # pytest, uses respx to fake backends
 ```
 
@@ -299,8 +304,8 @@ quanterpretation run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
                           [--db PATH] [--no-cache]
 quanterpretation report [RUN_ID] [--out report.html] [--open]   # default: latest run
                           [--max-memory GB]     # best model within a limit
-quanterpretation compare RUN_A RUN_B            # e.g. same suite, different machines
-quanterpretation init                           # copy starter suite into cwd
+quanterpretation compare RUN_A RUN_B            # M4; e.g. same suite, different machines
+quanterpretation init                           # M4; copy starter suite into cwd
 ```
 
 While a run is in progress, show a `rich` progress bar (model × test). When it finishes, print a summary table: model, pass rate, tok/s, latency, correct/min, and a ★ for models on the Pareto frontier.
@@ -335,26 +340,28 @@ About 15 tests across 5 categories, all automatically checkable without an LLM j
 
 ## 14. Milestones and acceptance criteria
 
-**M1: Walking skeleton (day 1)**
+**M1: Walking skeleton (day 1): done**
 - `quanterpretation models` lists Ollama models.
 - `quanterpretation run` executes a suite with `exact` + `regex` scorers against 2+ models and writes to SQLite.
 - Summary table printed. Warm-up + unload are implemented.
 - Unit tests for config loading and both scorers, with the backend mocked via `respx`.
 
-**M2: Full scoring + metrics (day 2)**
+**M2: Full scoring + metrics (day 2): done**
 - `json_schema` and `python_tests` scorers, including code-block extraction.
 - Repeats, medians, correct-answers-per-minute, Pareto frontier (with unit tests), TTFT via streaming, memory via `/api/ps`, environment capture.
 - Caching.
 
-**M3: Report (day 3)**
+**M3: Report (day 3): done**
 - `quanterpretation report` generates the HTML described in §12, and `--open` opens it.
+- Added afterwards, from `COMPETITORS.md`: best model within a memory limit, and the quant ladder.
 
 **M4: Polish (week 2)**
-- `llm_judge` scorer, llama.cpp backend, `compare` command, `init` command, starter suite.
-- README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments).
-- GitHub Actions running ruff + pytest. Publish to PyPI.
+Built in three parts, each tested and committed separately:
+1. **Easier to start:** starter suite (§13) and `init` command.
+2. **More features:** `compare` command, `llm_judge` scorer, llama.cpp backend.
+3. **Release:** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
 
-**Stretch:** cloud API backends for local-vs-cloud comparison, a sweep over context lengths, and quantisation "quality cliff" detection (where quality drops sharply between quant levels of the same model).
+**Stretch:** cloud API backends for local-vs-cloud comparison, a sweep over context lengths, and quantisation "quality cliff" detection (flagging where quality drops sharply between quant levels; the quant ladder in §12 already shows the differences).
 
 ---
 

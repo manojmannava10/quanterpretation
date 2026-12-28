@@ -25,18 +25,20 @@ memory on your machine *and* compares quant levels. whichllm is the closest new 
 **Where they beat us today:**
 - **Getting started:** whichllm needs no setup. We need you to write YAML first.
 - **Sharing results:** LocalScore has a community database. We keep results local only.
-- **Viewing results:** promptfoo has a web viewer. Our HTML report isn't built yet (planned).
+- **Viewing results:** promptfoo has a web viewer. We make one HTML file per run, and can't compare
+  two runs yet (`compare` is planned for M4).
 
 ## Ideas to be better
 
-1. **A "quant ladder" view.** Show one model at q4, q5 and q8 side by side: "q4 saves 3 GB and
+1. **A "quant ladder" view. (Built: in the report.)** Show one model at q4, q5 and q8 side by side: "q4 saves 3 GB and
    costs you 2 of 40 tests." No other tool shows quant loss on your own tasks.
-2. **"Best model that fits in X GB."** Add a memory limit and give a one-line answer: "Use model X
+2. **"Best model that fits in X GB." (Built: in the report and `report --max-memory`.)** Add a memory limit and give a one-line answer: "Use model X
    at q5." Like whichllm's instant answer, but from real runs.
 3. **"Leaderboards vs. your tasks."** Put the public ranking next to our result and point out
    where they disagree.
 4. **Ready-made starter suites by job** (coding, extraction, summarising), so people get value
-   before writing any YAML.
+   before writing any YAML. (M4 part 1 adds one general starter suite; suites by job are still an
+   idea.)
 5. **Import promptfoo tests.** People who already have promptfoo tests could switch with no
    rewriting.
 6. **Show when a difference is just noise.** We already run repeats, so we can mark results that
@@ -44,8 +46,8 @@ memory on your machine *and* compares quant levels. whichllm is the closest new 
 7. **Later: an opt-in shared results database,** like LocalScore's but with quality included.
    Bigger step with privacy questions; leave until after v1.
 
-**Recommended first:** 1, 2 and 4. They build on what we have and make our main difference
-obvious. 1 and 2 can go straight into the planned HTML report milestone.
+**Recommended next:** 4, starting with the general suite in M4. 1 and 2 were recommended first and
+are done.
 
 ## Gaps in this research
 
