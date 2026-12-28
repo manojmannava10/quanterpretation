@@ -1,0 +1,264 @@
+# Starter suite: 15 general tests, so you can compare models before writing your own.
+# Each category has easier and harder ones, to separate weak models from strong ones.
+#
+#   quanterpretation run starter.yaml --all
+#   quanterpretation report --open
+#
+# It shows how models do on these questions, not on your work. For answers you can rely on,
+# swap in prompts you really use. Each test needs an id, a prompt and a check:
+#
+#   exact         the answer equals `expected` (normalize: ignore case and end punctuation)
+#   regex         the answer matches a pattern
+#   json_schema   the answer is JSON that fits a schema (extract: allow text around it)
+#   python_tests  the model's code passes your asserts. It runs on your machine, NOT in a sandbox.
+#
+# Put quotes around answers like "yes" or "194.40", or YAML will change them.
+suite: starter
+defaults:
+  temperature: 0
+  seed: 42
+  max_tokens: 768
+  num_ctx: 4096
+  repeats: 3        # run each test 3 times, to spot answers that change
+  timeout_s: 120
+
+tests:
+  # --- extraction: find the right fact in messy text ---
+
+  - id: find-due-date
+    category: extraction
+    prompt: |
+      When is the report due? Reply with only the date, in YYYY-MM-DD format.
+
+      Hi Sam, thanks for your note of 2 April 2026. We met the client on 9 April and they were
+      happy. The slides are due on 14 April, but the report isn't due until 17 April. I'm on
+      leave from 20 April. Best, Priya
+    check:
+      type: exact
+      expected: "2026-04-17"
+      normalize: true
+
+  - id: find-agreed-rate
+    category: extraction
+    prompt: |
+      What hourly rate did they agree on in the end? Reply with only the number.
+
+      Fri 10:02 Kit: Paying within 7 days is no problem, so it's a deal. See you Monday!
+      Thu 16:40 Jo: 62 is too low for weekend work. I can do 68, or 65 if you pay within 7 days.
+      Thu 15:15 Kit: Could you do 62?
+      Wed 09:30 Jo: My usual rate is 75 an hour.
+    check:
+      type: regex
+      pattern: '^\s*\$?65(\.00)?\s*$'
+
+  - id: find-attendees
+    category: extraction
+    prompt: |
+      Who is coming to the dinner? Reply with only the first names, in alphabetical order,
+      separated by commas.
+
+      Omar: count me in!
+      Tess: sorry, I'm away that weekend
+      Lena: I'll be there, might be 10 minutes late
+      Raj: I was going to come but my flight moved, so no
+      Dev: yes please
+      Omar: ugh, I have to work now. Have fun without me
+      Tess: my trip got cancelled, so I can make it after all!
+    check:
+      type: regex
+      flags: [i]
+      pattern: '^\s*Dev,\s*Lena,\s*Tess\.?\s*$'
+
+  # --- structured-output: JSON that a program could use ---
+
+  - id: contact-json
+    category: structured-output
+    prompt: |
+      Turn this into JSON with the keys "name", "company" and "email". JSON only.
+
+      It was great to meet you! I'm Hana Sato and I run sales at Northwind. Write to me at
+      hana.sato@northwind.example any time.
+    check:
+      type: json_schema
+      extract: true
+      schema:
+        type: object
+        required: [name, company, email]
+        properties:
+          name: {const: Hana Sato}
+          company: {const: Northwind}
+          email: {const: hana.sato@northwind.example}
+
+  - id: ticket-json
+    category: structured-output
+    prompt: |
+      Turn this support message into JSON: {"product": string, "version": string or null,
+      "urgent": true or false, "error_codes": list of strings}. Use null for anything the
+      message doesn't say. JSON only.
+
+      The Atlas printer shows E41 and then E07 whenever I scan. No rush, I can use the other one
+      for now.
+    check:
+      type: json_schema
+      extract: true
+      schema:
+        type: object
+        required: [product, version, urgent, error_codes]
+        properties:
+          product: {enum: [Atlas, Atlas printer, Atlas Printer, atlas printer]}
+          version: {type: "null"}
+          urgent: {const: false}
+          error_codes: {const: [E41, E07]}
+
+  - id: schedule-json
+    category: structured-output
+    prompt: |
+      Turn this schedule into a JSON list of {"title": string, "start": string, "minutes": integer}.
+      Write start times in 24-hour HH:MM format. Leave out anything cancelled. Sort by start time.
+      JSON only.
+
+      2:15pm to 3:45pm Budget call
+      9am Stand-up, a quarter of an hour
+      11:30am Design review, 1 hour (CANCELLED)
+      4pm Interview, 1 hour (moved to 10am)
+    check:
+      type: json_schema
+      extract: true
+      schema:
+        type: array
+        const:
+          - {title: Stand-up, start: "09:00", minutes: 15}
+          - {title: Interview, start: "10:00", minutes: 60}
+          - {title: Budget call, start: "14:15", minutes: 90}
+
+  # --- coding: small Python functions, checked by running them ---
+
+  - id: palindrome
+    category: coding
+    prompt: |
+      Write a Python function is_palindrome(text) that returns True if the text reads the same
+      forwards and backwards. Ignore case, spaces and punctuation. Code only.
+    check:
+      type: python_tests
+      tests: |
+        assert is_palindrome("level") is True
+        assert is_palindrome("A man, a plan, a canal: Panama!") is True
+        assert is_palindrome("hello") is False
+        assert is_palindrome("No 'x' in Nixon") is True
+
+  - id: fix-the-bug
+    category: coding
+    prompt: |
+      This function should return the second largest different number in a list, or None if there
+      isn't one. It gives the wrong answer for [5, 5, 3] and crashes on [7]. Reply with only the
+      fixed function.
+
+      def second_largest(numbers):
+          numbers.sort()
+          return numbers[-2]
+    check:
+      type: python_tests
+      tests: |
+        assert second_largest([1, 2, 3]) == 2
+        assert second_largest([5, 5, 3]) == 3
+        assert second_largest([7]) is None
+        assert second_largest([4, 4]) is None
+        assert second_largest([]) is None
+        assert second_largest([-1, -5, -3]) == -3
+
+  - id: top-words
+    category: coding
+    prompt: |
+      Write a Python function top_words(text, n) that returns a list of the n most common words in
+      the text, most common first. Words are separated by spaces. Ignore case and return the words
+      in lowercase. If two words are equally common, put them in alphabetical order. Code only.
+    check:
+      type: python_tests
+      tests: |
+        assert top_words("the cat and the dog", 1) == ["the"]
+        assert top_words("b a c a b", 2) == ["a", "b"]
+        assert top_words("Red red BLUE blue green", 3) == ["blue", "red", "green"]
+        assert top_words("one two", 5) == ["one", "two"]
+        assert top_words("", 3) == []
+
+  - id: parse-duration
+    category: coding
+    prompt: |
+      Write a Python function parse_duration(text) that turns a string like "1h30m", "45s" or
+      "2h5s" into a whole number of seconds. The units are h, m and s. They always come in that
+      order, and each can be left out. Raise ValueError if the text is empty or isn't in this
+      format. Code only.
+    check:
+      type: python_tests
+      tests: |
+        assert parse_duration("45s") == 45
+        assert parse_duration("1h30m") == 5400
+        assert parse_duration("2h5s") == 7205
+        assert parse_duration("1h1m1s") == 3661
+        assert parse_duration("90m") == 5400
+        for bad in ("", "abc", "10", "5m2h", "1h30", "1x"):
+            try:
+                result = parse_duration(bad)
+            except ValueError:
+                continue
+            raise AssertionError(f"parse_duration({bad!r}) returned {result!r}, not a ValueError")
+
+  # --- reasoning: working is allowed, only the last line is checked ---
+
+  - id: mug-profit
+    category: reasoning
+    prompt: |
+      A shop buys 40 mugs at $3 each and pays $25 for a market stall. It sells 60% of the mugs at
+      $8 each, then half of the mugs that are left at $5 each. It gives the rest away. How many
+      dollars of profit does it make?
+
+      Finish with one line in this form: Answer: <number>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*$]*87(\.00?)?[\s*.]*\Z'
+
+  - id: race-order
+    category: reasoning
+    prompt: |
+      Ava, Ben, Cal, Dee and Eli ran a race with no ties. Ben finished last. Cal finished right
+      after Dee. Ava finished right after Eli. Eli did not win. Who finished third?
+
+      Finish with one line in this form: Answer: <name>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*Eli[\s*.]*\Z'
+
+  - id: weekday-ahead
+    category: reasoning
+    prompt: |
+      Today is Wednesday. What day of the week will it be 100 days from today?
+
+      Finish with one line in this form: Answer: <day>
+    check:
+      type: regex
+      flags: [i]
+      pattern: 'answer:[\s*]*Friday[\s*.]*\Z'
+
+  # --- instruction-following: do exactly what was asked, nothing more ---
+
+  - id: three-bullets
+    category: instruction-following
+    prompt: |
+      Give tips for saving water at home, without using the word "water". Reply with exactly 3
+      bullet points, one per line, each starting with "- ". No introduction and no other text.
+    check:
+      type: regex
+      flags: [i]
+      pattern: '\A(?![\s\S]*\bwater\b)\s*(- [^\n]+\n+){2}- [^\n]+\s*\Z'
+
+  - id: first-letters
+    category: instruction-following
+    prompt: |
+      Write a sentence of exactly five words. The words must start with the letters T, R, A, I
+      and N, in that order. Reply with only the sentence.
+    check:
+      type: regex
+      flags: [i]
+      pattern: "\\A\\W*t[\\w'’-]*\\W+r[\\w'’-]*\\W+a[\\w'’-]*\\W+i[\\w'’-]*\\W+n[\\w'’-]*\\W*\\Z"

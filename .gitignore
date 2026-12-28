@@ -12,6 +12,7 @@ wheels/
 # quanterpretation
 quanterpretation.db
 report.html
+/starter.yaml
 *.db-journal
 .pytest_cache/
 .ruff_cache/

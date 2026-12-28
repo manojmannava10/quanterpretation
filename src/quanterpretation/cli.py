@@ -1,4 +1,4 @@
-"""Command-line interface: `models`, `run` and `report`."""
+"""Command-line interface: `init`, `models`, `run` and `report`."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from quanterpretation.backends.ollama import DEFAULT_URL, OllamaBackend
 from quanterpretation.config import SuiteError, load_suite, suite_hash
 from quanterpretation.insights import describe_best
 from quanterpretation.metrics import ModelSummary, summarise
+from quanterpretation.presets import DEFAULT_PRESET, preset_names, read_preset
 from quanterpretation.report.render import render_report
 from quanterpretation.runner import ProgressEvent, run_suite, total_steps
 from quanterpretation.store import DEFAULT_DB, Store
@@ -52,6 +53,35 @@ def _gb(n: int | None) -> str:
 
 def _fmt(value: float | None, spec: str) -> str:
     return "-" if value is None else f"{value:{spec}}"
+
+
+@app.command()
+def init(
+    preset: Annotated[
+        str, typer.Argument(help="Ready-made suite to copy.", metavar="[PRESET]")
+    ] = DEFAULT_PRESET,
+) -> None:
+    """Copy a ready-made test suite into this folder, to run now and edit later."""
+    if preset not in preset_names():
+        _fail(f"No ready-made suite called {preset!r}. Available: {', '.join(preset_names())}.")
+    path = Path(f"{preset}.yaml")
+    try:
+        # "x" refuses to replace a file, because people edit these.
+        with path.open("xb") as f:
+            f.write(read_preset(preset))
+    except FileExistsError:
+        _fail(
+            f"{path} already exists here, and it wasn't changed. Rename or move it, "
+            "then run this again to get a fresh copy."
+        )
+    except OSError as e:
+        _fail(f"Can't write {path}: {e.strerror}. Run this in a folder you can write to.")
+    console.print(
+        f"Created [bold]{path}[/] with {len(load_suite(path).tests)} tests. Next:\n"
+        f"  quanterpretation run {path} --all\n"
+        "  quanterpretation report --open\n"
+        "Then swap in prompts from your own work, since those give the most useful answer."
+    )
 
 
 @app.command()

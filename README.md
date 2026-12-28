@@ -5,7 +5,7 @@ hardware? Quanterpretation runs your own YAML test prompts against Ollama models
 answer quality, speed and memory.
 
 > Status: milestones 1 to 3 are done (running suites, scoring, metrics and the HTML report).
-> Milestone 4 is next: a starter suite, more features and a PyPI release. See `CONTEXT.md` for the full spec and roadmap.
+> Milestone 4 is under way: the starter suite is done; more features and a PyPI release are next. See `CONTEXT.md` for the full spec and roadmap.
 
 ## Quick start
 
@@ -14,8 +14,8 @@ ollama pull llama3.2:3b-instruct-q4_K_M
 ollama pull llama3.2:3b-instruct-q8_0
 
 uv run quanterpretation models
-uv run quanterpretation run suites/smoke.yaml --all    # quick check
-uv run quanterpretation run suites/mixed.yaml --all    # harder, uses every scorer
+uv run quanterpretation init                           # copies starter.yaml into this folder
+uv run quanterpretation run starter.yaml --all         # tests every model you have
 uv run quanterpretation report --open                  # see the latest run in your browser
 ```
 
@@ -24,6 +24,15 @@ reuses finished results; pass `--no-cache` to measure again.
 
 > **Warning:** `python_tests` checks run code written by the model on your machine. They use a temp
 > folder, `python -I` and a timeout, but this is **not a security sandbox**. The code runs as you.
+
+## The starter suite
+
+`quanterpretation init` gives you 15 ready-made tests: extraction, JSON output, coding, reasoning and
+following instructions. Some are easy and some are hard, so weak and strong models get different
+scores. It never replaces a `starter.yaml` you've already edited.
+
+It shows how models do on our questions, not on your work. For an answer you can rely on, swap in
+prompts you really use. The comments at the top of the file explain the four kinds of check.
 
 ## The report
 

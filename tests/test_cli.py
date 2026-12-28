@@ -202,3 +202,34 @@ def test_report_max_memory(saved_run, tmp_path):
         result = runner.invoke(app, [*args, bad])
         assert result.exit_code == 1
         assert "--max-memory 8" in result.output
+
+
+# --- init -----------------------------------------------------------------------------
+
+
+def test_init_copies_a_suite_that_runs(fake_ollama, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["init"])
+    assert result.exit_code == 0, result.output
+    assert "quanterpretation run starter.yaml --all" in result.output
+    assert "15 tests" in result.output
+
+    result = runner.invoke(app, ["run", "starter.yaml", "--models", "tiny:q4", "--repeats", "1"])
+    assert result.exit_code == 0, result.output
+
+
+def test_init_never_replaces_an_edited_suite(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "starter.yaml").write_text("my edits")
+    result = runner.invoke(app, ["init"])
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    assert (tmp_path / "starter.yaml").read_text() == "my edits"
+
+
+def test_init_unknown_preset_lists_what_exists(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["init", "../cooking"])
+    assert result.exit_code == 1
+    assert "starter" in result.output
+    assert list(tmp_path.iterdir()) == []

@@ -82,7 +82,10 @@ quanterpretation/
 ├── README.md
 ├── src/quanterpretation/
 │   ├── __init__.py
-│   ├── cli.py            # typer app: models, run, report (compare and init: M4)
+│   ├── cli.py            # typer app: init, models, run, report (compare: M4)
+│   ├── presets.py        # finds the ready-made suites for `init`
+│   ├── suites/
+│   │   └── starter.yaml  # ready-made suite, shipped in the package
 │   ├── config.py         # pydantic models for the suite YAML
 │   ├── runner.py         # loops models × tests × repeats, warm-up, timing
 │   ├── metrics.py        # aggregation, quality-per-minute, Pareto frontier
@@ -107,8 +110,7 @@ quanterpretation/
 │       └── plotly-basic.min.js  # vendored chart library
 ├── suites/
 │   ├── smoke.yaml        # quick check
-│   ├── mixed.yaml        # harder, uses every scorer
-│   └── starter.yaml      # bundled starter suite (M4)
+│   └── mixed.yaml        # harder, uses every scorer
 └── tests/                # pytest, uses respx to fake backends
 ```
 
@@ -305,7 +307,7 @@ quanterpretation run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
 quanterpretation report [RUN_ID] [--out report.html] [--open]   # default: latest run
                           [--max-memory GB]     # best model within a limit
 quanterpretation compare RUN_A RUN_B            # M4; e.g. same suite, different machines
-quanterpretation init                           # M4; copy starter suite into cwd
+quanterpretation init [PRESET]                  # copy a ready-made suite into cwd (default: starter)
 ```
 
 While a run is in progress, show a `rich` progress bar (model × test). When it finishes, print a summary table: model, pass rate, tok/s, latency, correct/min, and a ★ for models on the Pareto frontier.
@@ -327,7 +329,7 @@ Make it a single self-contained file. It should be clean and readable, look good
 
 ---
 
-## 13. Starter suite (`suites/starter.yaml`)
+## 13. Starter suite (`src/quanterpretation/suites/starter.yaml`)
 
 About 15 tests across 5 categories, all automatically checkable without an LLM judge:
 - **extraction** (3): numbers, dates, and names from messy text → `regex`/`exact`
@@ -335,6 +337,12 @@ About 15 tests across 5 categories, all automatically checkable without an LLM j
 - **coding** (4): small Python functions → `python_tests`
 - **reasoning** (3): short arithmetic and logic puzzles with one right answer → `exact`
 - **instruction-following** (2): "reply in exactly 3 bullet points" style → `regex`
+
+Rules for this and future presets (suites by job come later; each is one more YAML file in that folder):
+- Mix easy and hard tests. If a 3B model gets nearly everything right, the suite can't separate better models.
+- Reasoning tests let the model show its working and check only a final `Answer:` line.
+- Every test needs right and wrong sample answers in `tests/test_presets.py`, to prove its check is fair.
+- Try it on real models and read the failed answers before shipping it.
 
 ---
 
@@ -357,7 +365,7 @@ About 15 tests across 5 categories, all automatically checkable without an LLM j
 
 **M4: Polish (week 2)**
 Built in three parts, each tested and committed separately:
-1. **Easier to start:** starter suite (§13) and `init` command.
+1. **Easier to start: done.** Starter suite (§13) and `init` command.
 2. **More features:** `compare` command, `llm_judge` scorer, llama.cpp backend.
 3. **Release:** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
 

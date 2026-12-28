@@ -23,7 +23,8 @@ usually a public ranking. promptfoo and DeepEval use your own prompts, but they 
 memory on your machine *and* compares quant levels. whichllm is the closest new rival.
 
 **Where they beat us today:**
-- **Getting started:** whichllm needs no setup. We need you to write YAML first.
+- **Getting started:** whichllm needs no setup. We now have a starter suite, but you still
+  need to pull models and wait for a run.
 - **Sharing results:** LocalScore has a community database. We keep results local only.
 - **Viewing results:** promptfoo has a web viewer. We make one HTML file per run, and can't compare
   two runs yet (`compare` is planned for M4).
@@ -37,8 +38,8 @@ memory on your machine *and* compares quant levels. whichllm is the closest new 
 3. **"Leaderboards vs. your tasks."** Put the public ranking next to our result and point out
    where they disagree.
 4. **Ready-made starter suites by job** (coding, extraction, summarising), so people get value
-   before writing any YAML. (M4 part 1 adds one general starter suite; suites by job are still an
-   idea.)
+   before writing any YAML. (Started: one general suite ships with `init`. Suites by job come
+   later.)
 5. **Import promptfoo tests.** People who already have promptfoo tests could switch with no
    rewriting.
 6. **Show when a difference is just noise.** We already run repeats, so we can mark results that
@@ -46,7 +47,7 @@ memory on your machine *and* compares quant levels. whichllm is the closest new 
 7. **Later: an opt-in shared results database,** like LocalScore's but with quality included.
    Bigger step with privacy questions; leave until after v1.
 
-**Recommended next:** 4, starting with the general suite in M4. 1 and 2 were recommended first and
+**Recommended next:** more of 4, one suite per job. 1 and 2 were recommended first and
 are done.
 
 ## Gaps in this research
