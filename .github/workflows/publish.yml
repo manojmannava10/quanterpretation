@@ -1,0 +1,31 @@
+# Publishes to PyPI when you publish a GitHub release. The tag must be v + the version in
+# pyproject.toml, e.g. v0.1.0. Uses PyPI trusted publishing, so there's no password to store:
+# set it up once at https://pypi.org/manage/account/publishing/ (workflow publish.yml,
+# environment pypi).
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # lets PyPI check that this workflow is allowed to publish
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: The tag matches the version
+        run: test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+      - run: uv sync --locked
+      - run: uv run pytest
+      - name: PyPI needs full addresses for the README's images
+        run: sed -i "s|(docs/|(https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/docs/|g" README.md
+      - run: uv build
+      - run: uv publish

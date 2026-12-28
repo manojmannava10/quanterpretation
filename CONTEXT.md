@@ -371,7 +371,7 @@ Rules for this and future presets (suites by job come later; each is one more YA
 Built in three parts, each tested and committed separately:
 1. **Easier to start: done.** Starter suite (§13) and `init` command.
 2. **More features: done.** `compare` command, `llm_judge` scorer, llama.cpp backend.
-3. **Release:** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
+3. **Release: in progress (not on PyPI yet).** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
 
 **Stretch:** cloud API backends for local-vs-cloud comparison, a sweep over context lengths, and quantisation "quality cliff" detection (flagging where quality drops sharply between quant levels; the quant ladder in §12 already shows the differences).
 

@@ -4,20 +4,42 @@ Which local LLM, at which quantisation, gives the best results on **your** tasks
 hardware? Quanterpretation runs your own YAML test prompts against Ollama or llama.cpp models
 and records answer quality, speed and memory.
 
-> Status: milestones 1 to 3 are done (running suites, scoring, metrics and the HTML report).
-> Milestone 4 is under way: only the release itself (demo, CI, PyPI) is left. See `CONTEXT.md` for the
-> full spec and roadmap.
+![Terminal: init creates a suite, run tests two models, report names the best one](docs/demo.gif)
+
+*A real run on an M2 Pro with 16 GB. The two minutes of testing are sped up.*
+
+## Why this exists
+
+> The list of models and the information about what they're good at is just too splintered and
+> spread out. [...] I can't realistically try them all.
+>
+> [Hacker News, September 2026](https://news.ycombinator.com/item?id=49751471)
+
+> I wish there was a better metric like intelligence per second that couldn't be gamed by quantizing
+> models or doing the math slightly wrong to go faster.
+>
+> [Hacker News, December 2026](https://news.ycombinator.com/item?id=50957359)
+
+Public leaderboards test someone else's questions, usually on someone else's hardware. Speed tools
+don't check whether the answers are right. A smaller quant is faster and needs less memory, but is
+it still good enough for what you do? This tool measures both sides at once, on your own prompts, and
+counts **correct answers per minute**, so a model can't win by being fast and wrong.
 
 ## Quick start
 
+You need [Ollama](https://ollama.com) running (or [llama.cpp](#using-llamacpp)) and
+[uv](https://docs.astral.sh/uv/). It's built and tested on macOS. On Linux only the unit tests
+have been run, and Windows is untested.
+
 ```sh
+uv tool install quanterpretation         # or: pipx install quanterpretation
+
 ollama pull llama3.2:3b-instruct-q4_K_M
 ollama pull llama3.2:3b-instruct-q8_0
 
-uv run quanterpretation models
-uv run quanterpretation init                           # copies starter.yaml into this folder
-uv run quanterpretation run starter.yaml --all         # tests every model you have
-uv run quanterpretation report --open                  # see the latest run in your browser
+quanterpretation init                    # copies starter.yaml into this folder
+quanterpretation run starter.yaml --all  # tests every model you have
+quanterpretation report --open           # see the latest run in your browser
 ```
 
 Results go to `./quanterpretation.db` (SQLite; change it with `--db`). Running the same suite again
@@ -54,6 +76,8 @@ doesn't affect the timings.
 
 ## The report
 
+![Report: quality against speed, a leaderboard, and what the smaller quant loses](docs/report.png)
+
 `quanterpretation report` writes `report.html`: a quality vs. speed chart, a sortable leaderboard,
 pass rates by category, every answer with the reason it passed or failed, and any flaky tests. It's
 one file that works offline. It also answers two questions directly:
@@ -64,8 +88,8 @@ one file that works offline. It also answers two questions directly:
   the memory and time saved, and exactly which of your tests the smaller one loses or gains.
 
 ```sh
-uv run quanterpretation report                         # latest run
-uv run quanterpretation report RUN_ID --out other.html # an older run (`run` prints its id)
+quanterpretation report                         # latest run
+quanterpretation report RUN_ID --out other.html # an older run (`run` prints its id)
 ```
 
 The file contains the models' full answers, your test names and your machine's specs, so check it
@@ -74,8 +98,8 @@ before sharing it.
 ## Comparing two runs
 
 ```sh
-uv run quanterpretation compare RUN_A RUN_B                    # e.g. before and after an update
-uv run quanterpretation compare RUN_A RUN_B --db-b laptop.db   # RUN_B came from another machine
+quanterpretation compare RUN_A RUN_B                    # e.g. before and after an update
+quanterpretation compare RUN_A RUN_B --db-b laptop.db   # RUN_B came from another machine
 ```
 
 Shows how pass rate, speed and memory changed for each model, and which tests now pass or fail. Only
@@ -89,7 +113,7 @@ Start one `llama-server` per model, then pass their addresses:
 llama-server -m model-q4_K_M.gguf --port 8080 -c 8192
 llama-server -m model-q8_0.gguf   --port 8081 -c 8192
 
-uv run quanterpretation run starter.yaml --all --backend llamacpp \
+quanterpretation run starter.yaml --all --backend llamacpp \
   --url http://localhost:8080,http://localhost:8081
 ```
 
@@ -116,3 +140,13 @@ uv run pytest              # unit tests, Ollama mocked with respx
 uv run pytest -m ollama    # optional live test against a running Ollama
 uv run ruff check . && uv run ruff format --check .
 ```
+
+`CONTEXT.md` is the full spec, and `COMPETITORS.md` compares other tools.
+
+To release: set the version with `uv version X.Y.Z`, push, then publish a GitHub release tagged
+`vX.Y.Z`. That tests, builds and uploads to PyPI (`.github/workflows/publish.yml`).
+
+## License
+
+[MIT](https://github.com/manojmannava10/quanterpretation/blob/main/LICENSE). Reports include
+[Plotly.js](https://github.com/plotly/plotly.js), also MIT.
