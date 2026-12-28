@@ -152,3 +152,10 @@ def test_quant_section_with_and_without_a_ladder():
     ]
     assert "fails 1 test that Q8_0 solves" in page(rows)
     assert "Nothing to compare in this run" in page([row()])
+
+
+def test_judged_results_are_marked():
+    html = page([row(scorer="llm_judge"), row(test_id="other")])
+    assert "Another model judged 1 of the 2 answers" in html
+    assert html.count("judged by a model") == 1
+    assert "judged" not in page([row()])

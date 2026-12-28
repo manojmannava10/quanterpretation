@@ -4,6 +4,9 @@ Repeats run in rounds: every test once, then every test again. The model is relo
 warmed up before each round, because Ollama remembers recent prompts and would otherwise
 answer repeats 2, 3, ... from a head start that real use doesn't get. Within a round, tests
 are grouped by num_ctx, since changing it makes Ollama reload the model mid-round.
+
+Answers that need a judge model are saved first and judged at the end, when no tested model is
+in memory.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import dataclasses
 import hashlib
 import json
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -21,23 +25,28 @@ from quanterpretation.backends.base import (
     BackendError,
     BackendUnavailable,
     GenerationResult,
+    GenOptions,
     ModelInfo,
+    find_model,
 )
-from quanterpretation.config import Settings, Suite, SuiteTest
-from quanterpretation.scorers import score_output
+from quanterpretation.config import LlmJudgeCheck, Settings, Suite, SuiteTest
+from quanterpretation.scorers import ScoreResult, score_output
+from quanterpretation.scorers.llm_judge import NOT_JUDGED, SCHEMA, judge, verdict_key
 from quanterpretation.store import ResultRow, Store
 
 WARMUP_PROMPT = "Reply with the single word: ready"
 WARMUP_MAX_TOKENS = 8
+JUDGE_MAX_TOKENS = 1024
+JUDGE_EXTRA_CTX = 2048  # room for the rubric and verdict on top of the test's own context
 
 
 @dataclass(frozen=True)
 class ProgressEvent:
-    kind: Literal["warmup", "result", "unload", "warning"]
+    kind: Literal["warmup", "result", "unload", "warning", "judging"]
     model: str
     test_id: str | None = None
     repeat: int | None = None
-    passed: bool | None = None
+    passed: bool | None = None  # None for a result that still has to be judged
     message: str | None = None
     reused: bool = False
 
@@ -53,6 +62,13 @@ class _Job:
     settings: Settings
     repeat: int
     settings_hash: str
+
+
+@dataclass(frozen=True)
+class _Unjudged:
+    result_id: int
+    row: ResultRow
+    job: _Job
 
 
 def _repeats(settings: Settings, override: int | None) -> int:
@@ -92,6 +108,20 @@ def run_suite(
         },
     )
 
+    to_judge: list[_Unjudged] = []
+
+    def record(row: ResultRow, job: _Job) -> None:
+        result_id = store.add_result(row)
+        waiting = row.detail == NOT_JUDGED
+        if waiting:
+            to_judge.append(_Unjudged(result_id, row, job))
+        passed = None if waiting else row.passed
+        emit(
+            ProgressEvent(
+                "result", row.model, row.test_id, row.repeat, passed, row.error, row.reused
+            )
+        )
+
     for model in models:
         pending = []
         for job in _jobs(suite, backend, model, env, repeats):
@@ -103,9 +133,11 @@ def run_suite(
             if earlier is None:
                 pending.append(job)
             else:
-                _record(store, _reuse(earlier, run_id, job), emit)
+                record(_reuse(earlier, run_id, job), job)
         if pending:
-            _run_model(backend, run_id, model, pending, suite.defaults, store, emit)
+            _run_model(backend, run_id, model, pending, suite.defaults, record, emit)
+    if to_judge:
+        _judge_all(backend, to_judge, store, use_cache, emit)
     return run_id
 
 
@@ -132,7 +164,7 @@ def _settings_hash(
     takes effect without generating anything.
     """
     options = dataclasses.asdict(settings.gen_options())
-    del options["timeout_s"]
+    del options["timeout_s"], options["json_schema"]  # neither changes a test's answer
     key = {
         "backend": backend.name,
         "backend_url": backend.base_url,
@@ -154,7 +186,7 @@ def _run_model(
     model: ModelInfo,
     jobs: list[_Job],
     defaults: Settings,
-    store: Store,
+    record: Callable[[ResultRow, _Job], None],
     emit: Listener,
 ) -> None:
     loaded_for: tuple[int, int] | None = None
@@ -166,7 +198,7 @@ def _run_model(
                 _unload(backend, model, emit)
                 load_s = _warm_up(backend, model, defaults, job.settings.num_ctx, emit)
                 loaded_for = group
-            _record(store, _run_one(backend, run_id, model, job, load_s), emit)
+            record(_run_one(backend, run_id, model, job, load_s), job)
     finally:
         _unload(backend, model, emit)
 
@@ -250,21 +282,83 @@ def _reuse(earlier: ResultRow, run_id: str, job: _Job) -> ResultRow:
 
 
 def _score(row: ResultRow, job: _Job) -> None:
-    verdict = score_output(row.output or "", job.test.check)
+    check = job.test.check
+    row.scorer = check.type
+    row.verdict_key = None
+    if not isinstance(check, LlmJudgeCheck):
+        _set_verdict(row, job, score_output(row.output or "", check))
+    elif not (row.output or "").strip():
+        _set_verdict(row, job, ScoreResult(False, 0.0, "the answer was empty"))
+    else:
+        row.passed, row.score, row.detail = False, 0.0, NOT_JUDGED
+
+
+def _set_verdict(row: ResultRow, job: _Job, verdict: ScoreResult) -> None:
     row.passed, row.score, row.detail = verdict.passed, verdict.score, verdict.detail
-    row.scorer = job.test.check.type
     limit = job.settings.max_tokens
-    if not row.passed and (row.output_tokens or 0) >= limit:
-        row.detail += f" [answer cut off at max_tokens={limit}]"
+    note = f" [answer cut off at max_tokens={limit}]"
+    if not row.passed and (row.output_tokens or 0) >= limit and note not in row.detail:
+        row.detail += note
 
 
-def _record(store: Store, row: ResultRow, emit: Listener) -> None:
-    store.add_result(row)
-    emit(
-        ProgressEvent(
-            "result", row.model, row.test_id, row.repeat, row.passed, row.error, row.reused
-        )
-    )
+def _judge_all(
+    backend: Backend, waiting: list[_Unjudged], store: Store, use_cache: bool, emit: Listener
+) -> None:
+    """Judge saved answers, one judge model at a time."""
+    by_judge: dict[str, list[_Unjudged]] = defaultdict(list)
+    for item in waiting:
+        by_judge[item.job.test.check.judge_model].append(item)
+    # One size for every answer, because changing num_ctx reloads the model.
+    num_ctx = max(item.job.settings.num_ctx for item in waiting) + JUDGE_EXTRA_CTX
+    installed = backend.list_models()
+    for name, items in by_judge.items():
+        model = find_model(installed, name) or ModelInfo(name)
+        _judge_with(backend, model, items, num_ctx, store, use_cache, emit)
+
+
+def _judge_with(
+    backend: Backend,
+    model: ModelInfo,
+    items: list[_Unjudged],
+    num_ctx: int,
+    store: Store,
+    use_cache: bool,
+    emit: Listener,
+) -> None:
+    known: dict[str, ScoreResult] = {}  # repeats often give the same answer word for word
+    loaded = False
+    try:
+        for item in items:
+            row, test = item.row, item.job.test
+            answer, rubric = row.output or "", test.check.rubric
+            key: str | None = verdict_key(model, test.prompt, answer, rubric)
+            verdict = known.get(key)
+            if verdict is None and use_cache and (saved := store.find_verdict(key)):
+                verdict = ScoreResult(*saved)
+            if verdict is None:
+                loaded = True
+                emit(ProgressEvent("judging", model.name, row.test_id, row.repeat))
+                options = GenOptions(
+                    max_tokens=JUDGE_MAX_TOKENS,
+                    num_ctx=num_ctx,
+                    timeout_s=item.job.settings.timeout_s,
+                    json_schema=SCHEMA,
+                )
+                try:
+                    verdict = judge(backend, model.name, test.prompt, answer, rubric, options)
+                except BackendUnavailable:
+                    raise
+                except (BackendError, ValueError) as e:
+                    verdict = ScoreResult(False, 0.0, f"couldn't be judged: {e}")
+                    key = None  # so the next run tries again
+            if key:
+                known[key] = verdict
+            _set_verdict(row, item.job, verdict)
+            row.verdict_key = key
+            store.set_verdict(item.result_id, row)
+    finally:
+        if loaded:
+            _unload(backend, model, emit)
 
 
 def _unload(backend: Backend, model: ModelInfo, emit: Listener) -> None:

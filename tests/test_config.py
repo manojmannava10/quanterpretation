@@ -160,7 +160,18 @@ def test_unknown_regex_flag(write_suite):
     assert "BOGUS" in msg
 
 
-def test_planned_check_type_says_not_supported_yet(write_suite):
+def test_llm_judge_check(write_suite):
+    path = write_suite("""
+        suite: s
+        tests:
+          - {id: a, prompt: hi, check: {type: llm_judge, judge_model: big, rubric: Be kind}}
+          - {id: b, prompt: hi, check: {type: llm_judge, judge_model: big, rubric: Be brief}}
+          - {id: c, prompt: hi, check: {type: exact, expected: x}}
+    """)
+    assert load_suite(path).judge_models() == ["big"]
+
+
+def test_llm_judge_needs_a_judge_model(write_suite):
     msg = _error(
         write_suite,
         """
@@ -172,7 +183,7 @@ def test_planned_check_type_says_not_supported_yet(write_suite):
         """,
     )
     assert "test 'person-json'" in msg
-    assert "isn't supported yet" in msg
+    assert "check.judge_model" in msg
 
 
 def test_unknown_check_type(write_suite):

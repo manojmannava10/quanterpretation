@@ -1,10 +1,13 @@
-"""Command-line interface: `init`, `models`, `run` and `report`."""
+"""Command-line interface: `init`, `models`, `run`, `report` and `compare`."""
 
 from __future__ import annotations
 
+import json
 import webbrowser
+from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Any, NoReturn
 
 import typer
 from rich import box
@@ -21,15 +24,16 @@ from rich.progress import (
 from rich.table import Table
 
 from quanterpretation import environment
-from quanterpretation.backends.base import BackendError, ModelInfo
-from quanterpretation.backends.ollama import DEFAULT_URL, OllamaBackend
-from quanterpretation.config import SuiteError, load_suite, suite_hash
+from quanterpretation.backends import llamacpp, ollama
+from quanterpretation.backends.base import Backend, BackendError, ModelInfo, find_model
+from quanterpretation.compare import Comparison, ModelChange, compare_runs
+from quanterpretation.config import Suite, SuiteError, load_suite, suite_hash
 from quanterpretation.insights import describe_best
 from quanterpretation.metrics import ModelSummary, summarise
 from quanterpretation.presets import DEFAULT_PRESET, preset_names, read_preset
 from quanterpretation.report.render import render_report
 from quanterpretation.runner import ProgressEvent, run_suite, total_steps
-from quanterpretation.store import DEFAULT_DB, Store
+from quanterpretation.store import DEFAULT_DB, ResultRow, Store, StoreError
 
 app = typer.Typer(
     help="Benchmark local LLMs on your own prompts: quality, speed and memory.",
@@ -39,7 +43,34 @@ app = typer.Typer(
 console = Console()
 err_console = Console(stderr=True)
 
-UrlOption = Annotated[str, typer.Option("--url", help="Ollama base URL.")]
+
+class BackendName(StrEnum):
+    ollama = "ollama"
+    llamacpp = "llamacpp"
+
+
+BackendOption = Annotated[
+    BackendName, typer.Option("--backend", help="Program that runs the models.")
+]
+UrlOption = Annotated[
+    str | None,
+    typer.Option(
+        "--url",
+        help=f"Server address. Default: {ollama.DEFAULT_URL} for Ollama, {llamacpp.DEFAULT_URL} "
+        "for llama.cpp. For several llama.cpp servers, separate the addresses with commas.",
+    ),
+]
+NO_MODELS = {
+    BackendName.ollama: "No models installed. Pull one, e.g. `ollama pull llama3.2:3b`.",
+    BackendName.llamacpp: "The llama.cpp server has no model. Start it with "
+    "`llama-server -m FILE.gguf`.",
+}
+
+
+def _backend(name: BackendName, url: str | None) -> Backend:
+    if name is BackendName.llamacpp:
+        return llamacpp.LlamaCppBackend(url or llamacpp.DEFAULT_URL)
+    return ollama.OllamaBackend(url or ollama.DEFAULT_URL)
 
 
 def _fail(message: str) -> NoReturn:
@@ -85,16 +116,18 @@ def init(
 
 
 @app.command()
-def models(url: UrlOption = DEFAULT_URL) -> None:
-    """List installed Ollama models with size and quantisation."""
+def models(backend: BackendOption = BackendName.ollama, url: UrlOption = None) -> None:
+    """List available models with size and quantisation."""
+    server = _backend(backend, url)
     try:
-        installed = OllamaBackend(url).list_models()
+        installed = server.list_models()
     except BackendError as e:
         _fail(str(e))
     if not installed:
-        console.print("No models installed. Pull one, e.g. [bold]ollama pull llama3.2:3b[/]")
+        console.print(NO_MODELS[backend])
         return
-    table = Table(title=f"Ollama models at {url}")
+    title = "Ollama" if backend is BackendName.ollama else "llama.cpp"
+    table = Table(title=f"{title} models at {server.base_url}")
     table.add_column("Model", style="bold")
     table.add_column("Params", justify="right")
     table.add_column("Quant")
@@ -111,23 +144,32 @@ def models(url: UrlOption = DEFAULT_URL) -> None:
     console.print(table)
 
 
-def _resolve_models(installed: list[ModelInfo], requested: list[str]) -> list[ModelInfo]:
-    by_name = {m.name: m for m in installed}
-    chosen, missing = [], []
-    for name in requested:
-        # Ollama treats "llama3.2" and "llama3.2:latest" as the same model.
-        info = by_name.get(name) or by_name.get(f"{name}:latest")
-        if info:
-            chosen.append(info)
+def _resolve_models(
+    installed: list[ModelInfo], requested: list[str], backend: BackendName, what: str = "Model(s)"
+) -> list[ModelInfo]:
+    found = {name: find_model(installed, name) for name in requested}
+    if missing := [name for name, info in found.items() if info is None]:
+        names = ", ".join(m.name for m in installed) or "(none)"
+        if backend is BackendName.ollama:
+            fix = "Pull with `ollama pull <name>`, or run `quanterpretation models`."
         else:
-            missing.append(name)
-    if missing:
-        names = ", ".join(sorted(by_name)) or "(none)"
-        _fail(
-            f"Model(s) not installed: {', '.join(missing)}.\n"
-            f"Installed: {names}\nPull with `ollama pull <name>`, or run `quanterpretation models`."
-        )
-    return chosen
+            fix = (
+                "Start one with `llama-server -m FILE.gguf --port PORT` and add its address to "
+                "--url, separated by a comma."
+            )
+        _fail(f"{what} not installed: {', '.join(missing)}.\nInstalled: {names}\n{fix}")
+    return [info for info in found.values() if info]
+
+
+def _check_context(suite: Suite, targets: list[ModelInfo]) -> None:
+    """llama.cpp fixes the context size at start-up, so a small one would fail mid-run."""
+    needed = max(suite.settings_for(t).num_ctx for t in suite.tests)
+    for m in targets:
+        if m.context_length is not None and m.context_length < needed:
+            _fail(
+                f"{m.name} was started with a context of {m.context_length} tokens, but the suite "
+                f"asks for {needed}. Restart its server with `-c {needed}`, or lower num_ctx."
+            )
 
 
 @app.command()
@@ -140,7 +182,8 @@ def run(
     repeats: Annotated[
         int | None, typer.Option("--repeats", min=1, help="Override repeats for every test.")
     ] = None,
-    url: UrlOption = DEFAULT_URL,
+    backend: BackendOption = BackendName.ollama,
+    url: UrlOption = None,
     db: Annotated[Path, typer.Option("--db", help="SQLite results file.")] = DEFAULT_DB,
     no_cache: Annotated[
         bool, typer.Option("--no-cache", help="Re-measure everything, ignoring earlier results.")
@@ -154,19 +197,21 @@ def run(
     except SuiteError as e:
         _fail(str(e))
 
-    backend = OllamaBackend(url)
+    server = _backend(backend, url)
     try:
-        installed = backend.list_models()
+        installed = server.list_models()
     except BackendError as e:
         _fail(str(e))
     if all_models:
         targets = installed
     else:
         targets = _resolve_models(
-            installed, [m.strip() for m in model_list.split(",") if m.strip()]
+            installed, [m.strip() for m in model_list.split(",") if m.strip()], backend
         )
     if not targets:
-        _fail("No models to run. Pull one with `ollama pull <name>`.")
+        _fail(NO_MODELS[backend])
+    judges = _resolve_models(installed, suite.judge_models(), backend, "Judge model(s)")
+    _check_context(suite, targets)
 
     steps = total_steps(suite, len(targets), repeats)
     console.print(
@@ -177,6 +222,11 @@ def run(
         console.print(
             "[yellow]Note:[/] python_tests checks run model-written code on this machine. "
             "This is not a security sandbox."
+        )
+    if own := [m.name for m in targets if m in judges]:
+        console.print(
+            f"[yellow]Note:[/] {', '.join(own)} will judge its own answers, and models tend to "
+            "favour their own. A different judge_model is fairer."
         )
 
     with (
@@ -196,11 +246,17 @@ def run(
             if ev.kind == "warmup":
                 progress.update(task, description=f"[cyan]{ev.model}[/] warming up")
             elif ev.kind == "result":
-                mark = "[green]pass[/]" if ev.passed else "[red]fail[/]"
+                mark = {True: "[green]pass[/]", False: "[red]fail[/]", None: "to be judged"}[
+                    ev.passed
+                ]
                 progress.update(
                     task,
                     advance=1,
                     description=f"[cyan]{ev.model}[/] {ev.test_id} #{ev.repeat} {mark}",
+                )
+            elif ev.kind == "judging":
+                progress.update(
+                    task, description=f"[cyan]{ev.model}[/] judging {ev.test_id} #{ev.repeat}"
                 )
             elif ev.kind == "unload":
                 progress.update(task, description=f"[cyan]{ev.model}[/] unloaded")
@@ -210,7 +266,7 @@ def run(
         try:
             run_id = run_suite(
                 suite,
-                backend,
+                server,
                 targets,
                 store,
                 suite_hash=suite_hash(suite_path),
@@ -283,7 +339,7 @@ def report(
                 hint = f" The latest run is {latest}." if latest else ""
                 _fail(f"Run {chosen} isn't in {db}.{hint} Leave out the run id to use the latest.")
             rows = store.results(chosen)
-    except RuntimeError as e:
+    except StoreError as e:  # not RuntimeError: typer.Exit is one
         _fail(str(e))
     if not rows:
         _fail(f"Run {chosen} stopped before saving any results. Run the suite again.")
@@ -300,6 +356,107 @@ def report(
     console.print(f"[bold]{limit}:[/] {escape(describe_best(summarise(rows), max_memory))}")
     if open_browser and not webbrowser.open(out.resolve().as_uri()):
         console.print("[yellow]Couldn't open a browser.[/] Open the file yourself.")
+
+
+def _run_line(run: dict[str, Any]) -> str:
+    started = datetime.fromisoformat(run["started_at"]).astimezone()
+    return f"{run['id']}  {run['suite_name']}, {started.day} {started:%b %Y %H:%M}"
+
+
+def _load_run(db: Path, run_id: str) -> tuple[dict[str, Any], list[ResultRow]]:
+    if not db.is_file():
+        _fail(f"No results database at {db}. Check the path.")
+    with Store(db) as store:
+        info, rows = store.get_run(run_id), store.results(run_id)
+        if info is None or not rows:
+            recent = "\n".join(f"  {_run_line(r)}" for r in store.recent_runs()) or "  (none)"
+            problem = "isn't in" if info is None else "has no results in"
+            _fail(f"Run {run_id} {problem} {db}. Recent runs there:\n{recent}")
+    return info, rows
+
+
+@app.command()
+def compare(
+    run_a: Annotated[str, typer.Argument(help="The earlier run.", metavar="RUN_A")],
+    run_b: Annotated[str, typer.Argument(help="The later run.", metavar="RUN_B")],
+    db: Annotated[Path, typer.Option("--db", help="SQLite results file.")] = DEFAULT_DB,
+    db_b: Annotated[
+        Path | None,
+        typer.Option("--db-b", help="File that holds RUN_B, if it came from another machine."),
+    ] = None,
+) -> None:
+    """Show what changed between two runs, for the models and tests they share."""
+    try:
+        info_a, rows_a = _load_run(db, run_a)
+        info_b, rows_b = _load_run(db_b or db, run_b)
+    except StoreError as e:  # not RuntimeError: typer.Exit is one
+        _fail(str(e))
+    result = compare_runs(rows_a, rows_b)
+    for label, info in (("A", info_a), ("B", info_b)):
+        env = json.loads(info["env_json"])
+        backend = " ".join(filter(None, [info["backend"], env.get("backend_version")]))
+        where = ", ".join(filter(None, [env.get("cpu"), backend]))
+        console.print(f"[bold]{label}[/]  {escape(_run_line(info))}, {escape(where)}")
+    if not result.changes:
+        _fail(
+            "These runs have no model and test in common, so there's nothing to compare. To "
+            "compare different models, put them in one run and use `quanterpretation report`."
+        )
+    if info_a["suite_hash"] != info_b["suite_hash"]:
+        console.print(
+            "[yellow]Note:[/] the suite file changed between these runs. A test that kept its id "
+            "but got a new prompt or check isn't the same test."
+        )
+    console.print(_comparison_table(result))
+    for c in result.changes:
+        for title, tests in (("Now fails", c.now_fails), ("Now passes", c.now_passes)):
+            if tests:
+                console.print(f"[bold]{title}[/] on {escape(c.after.model)}: {', '.join(tests)}")
+    if not any(c.now_fails or c.now_passes for c in result.changes):
+        console.print("Every test has the same result in both runs.")
+    if result.skipped_tests:
+        console.print(f"Only in one run, so not counted: {', '.join(result.skipped_tests)}")
+    if result.skipped_models:
+        console.print(f"Models only in one run: {', '.join(result.skipped_models)}")
+    if reused := sum(c.after.reused for c in result.changes):
+        total = sum(c.after.total for c in result.changes)
+        console.print(
+            f"[yellow]Note:[/] {reused} of {total} answers in B were reused from an earlier run, "
+            "so their speeds aren't new. Run with --no-cache to measure again."
+        )
+
+
+def _comparison_table(result: Comparison) -> Table:
+    def change(a: float | None, b: float | None, spec: str) -> str:
+        return f"{_fmt(a, spec)} → {_fmt(b, spec)}"
+
+    def cells(c: ModelChange) -> list[str]:
+        a, b = c.before, c.after
+        return [
+            change(a.pass_rate, b.pass_rate, ".0%"),
+            change(a.median_latency_s, b.median_latency_s, ".2f"),
+            change(a.median_tokens_per_s, b.median_tokens_per_s, ".1f"),
+            change(
+                a.memory_bytes / 1e9 if a.memory_bytes else None,
+                b.memory_bytes / 1e9 if b.memory_bytes else None,
+                ".1f",
+            ),
+        ]
+
+    n = len(result.shared_tests)
+    table = Table(
+        title="A → B",
+        box=box.SIMPLE_HEAD,
+        pad_edge=False,
+        padding=(0, 1, 0, 0),
+        caption=f"Based on the {n} test{'' if n == 1 else 's'} in both runs. Speeds are medians.",
+    )
+    table.add_column("Model", style="bold", overflow="fold")
+    for heading in ("Pass rate", "Time (s)", "tok/s", "Mem (GB)"):
+        table.add_column(heading, justify="right", no_wrap=True)
+    for c in result.changes:
+        table.add_row(escape(c.after.model), *cells(c))
+    return table
 
 
 def _summary_table(summaries: list[ModelSummary]) -> Table:

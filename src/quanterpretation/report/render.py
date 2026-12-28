@@ -77,10 +77,12 @@ def build_context(
         "not_charted": [s.model for s in summaries if s.median_latency_s is None],
         "heatmap": _heatmap(rows, models),
         "models": models,
+        "judged": sum(r.scorer == "llm_judge" for r in rows),
         "grid": [
             {
                 "test": test,
                 "category": _category(next(r for r in rows if r.test_id == test)),
+                "judged": any(r.scorer == "llm_judge" for r in rows if r.test_id == test),
                 "cells": [_cell(answers.get((test, m), [])) for m in models],
             }
             for test in tests
@@ -94,7 +96,11 @@ def build_context(
         "data": {
             "models": models,
             "tests": tests,
-            "best": {"any": describe_best(summaries), "steps": memory_steps(summaries)},
+            "best": {
+                "any": describe_best(summaries),
+                "steps": memory_steps(summaries),
+                "no_steps": describe_best(summaries, 0),  # with any limit, if steps is empty
+            },
             "points": [_point(s) for s in summaries if s.median_latency_s is not None],
             "answers": [
                 [[_answer(r) for r in answers.get((test, m), [])] for m in models] for test in tests

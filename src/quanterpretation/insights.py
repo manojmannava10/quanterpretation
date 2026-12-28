@@ -27,15 +27,15 @@ def best_within(
 ) -> ModelSummary | None:
     """The most accurate model within the limit. Ties go to the faster one.
 
-    Skips models that got nothing right, and models whose memory use wasn't measured.
+    Skips models that got nothing right, and with a limit also models whose memory use wasn't
+    measured (llama.cpp doesn't report it).
     """
     fits = [
         s
         for s in summaries
         if s.passed
         and s.median_latency_s is not None
-        and (gb := memory_gb(s)) is not None
-        and (max_gb is None or gb <= max_gb)
+        and (max_gb is None or ((gb := memory_gb(s)) is not None and gb <= max_gb))
     ]
     return max(fits, key=lambda s: (s.pass_rate, -(s.median_latency_s or 0)), default=None)
 
@@ -44,13 +44,23 @@ def describe_best(summaries: Sequence[ModelSummary], max_gb: float | None = None
     """One or two sentences answering "which model should I use?"."""
     best = best_within(summaries, max_gb)
     if best:
+        gb = memory_gb(best)
+        passed, time = f"{best.pass_rate:.0%}", f"{best.median_latency_s:.2f}"
+        if gb is None:
+            return (
+                f"Use {best.model}. It passed {passed} of its checks and takes {time} s per "
+                "answer. Its memory use wasn't measured."
+            )
         return (
-            f"Use {best.model}. It passed {best.pass_rate:.0%} of its checks, takes "
-            f"{best.median_latency_s:.2f} s per answer and uses {memory_gb(best):.1f} GB."
+            f"Use {best.model}. It passed {passed} of its checks, takes {time} s per answer and "
+            f"uses {gb:.1f} GB."
         )
-    needs = [gb for s in summaries if best_within([s]) and (gb := memory_gb(s)) is not None]
-    if max_gb is None or not needs:
-        return "No model to recommend: none passed a check with its memory use measured."
+    useful = [s for s in summaries if best_within([s])]
+    if not useful:
+        return "No model to recommend: none passed a check."
+    needs = [gb for s in useful if (gb := memory_gb(s)) is not None]
+    if not needs:
+        return "Can't tell which models fit, because their memory use wasn't measured."
     return f"Nothing useful fits in {max_gb:g} GB. The smallest option needs {min(needs):.1f} GB."
 
 
@@ -98,7 +108,7 @@ def quant_ladders(
         if _bits(s.quant) and s.median_latency_s is not None:
             families[_base_name(s.model), s.param_size].append(s)
 
-    solved = _solved_tests(rows)
+    solved = solved_tests(rows)
     return [
         _ladder(name, group, solved)
         for (name, _), group in families.items()
@@ -116,7 +126,8 @@ def _bits(quant: str | None) -> int | None:
     return int(digits.group()) if digits else None
 
 
-def _solved_tests(rows: Sequence[ResultRow]) -> dict[str, dict[str, bool]]:
+def solved_tests(rows: Sequence[ResultRow]) -> dict[str, dict[str, bool]]:
+    """model -> test -> whether more than half of its repeats passed."""
     verdicts: dict[str, dict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
     for r in rows:
         verdicts[r.model][r.test_id].append(r.passed)

@@ -1,1 +1,1 @@
-"""Model backends (Ollama now; llama.cpp in M4)."""
+"""Model backends (Ollama and llama.cpp)."""

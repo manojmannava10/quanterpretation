@@ -22,6 +22,13 @@ class ModelInfo:
     parameter_size: str | None = None
     quantization_level: str | None = None
     digest: str | None = None  # changes when the model is re-pulled with new weights
+    context_length: int | None = None  # fixed by the server; None if each request can set it
+
+
+def find_model(models: list[ModelInfo], name: str) -> ModelInfo | None:
+    """Ollama treats "llama3.2" and "llama3.2:latest" as the same model."""
+    by_name = {m.name: m for m in models}
+    return by_name.get(name) or by_name.get(f"{name}:latest")
 
 
 @dataclass(frozen=True)
@@ -31,6 +38,7 @@ class GenOptions:
     max_tokens: int = 512
     num_ctx: int = 4096
     timeout_s: float = 120.0
+    json_schema: dict[str, Any] | None = None  # force the answer into this shape
 
 
 @dataclass

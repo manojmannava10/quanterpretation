@@ -1,11 +1,12 @@
 # Quanterpretation
 
 Which local LLM, at which quantisation, gives the best results on **your** tasks, on **your**
-hardware? Quanterpretation runs your own YAML test prompts against Ollama models and records
-answer quality, speed and memory.
+hardware? Quanterpretation runs your own YAML test prompts against Ollama or llama.cpp models
+and records answer quality, speed and memory.
 
 > Status: milestones 1 to 3 are done (running suites, scoring, metrics and the HTML report).
-> Milestone 4 is under way: the starter suite is done; more features and a PyPI release are next. See `CONTEXT.md` for the full spec and roadmap.
+> Milestone 4 is under way: only the release itself (demo, CI, PyPI) is left. See `CONTEXT.md` for the
+> full spec and roadmap.
 
 ## Quick start
 
@@ -32,7 +33,24 @@ following instructions. Some are easy and some are hard, so weak and strong mode
 scores. It never replaces a `starter.yaml` you've already edited.
 
 It shows how models do on our questions, not on your work. For an answer you can rely on, swap in
-prompts you really use. The comments at the top of the file explain the four kinds of check.
+prompts you really use. The comments at the top of the file explain the four kinds of check it uses.
+
+## Letting a model judge
+
+Some answers, like summaries, have no single right wording. For those, `llm_judge` asks another
+model whether the answer meets your rubric:
+
+```yaml
+check:
+  type: llm_judge
+  judge_model: qwen3:14b
+  rubric: Pass if the summary mentions the Friday deadline and the budget cut.
+```
+
+Use the strongest judge you can run, ideally one you aren't testing. Judges make mistakes: in our
+small check, a 3B model got 2 or 3 of 13 verdicts wrong. Read the reasons in the report, which marks
+judged tests, and use an exact check wherever one works. Judging happens at the end of a run, so it
+doesn't affect the timings.
 
 ## The report
 
@@ -52,6 +70,33 @@ uv run quanterpretation report RUN_ID --out other.html # an older run (`run` pri
 
 The file contains the models' full answers, your test names and your machine's specs, so check it
 before sharing it.
+
+## Comparing two runs
+
+```sh
+uv run quanterpretation compare RUN_A RUN_B                    # e.g. before and after an update
+uv run quanterpretation compare RUN_A RUN_B --db-b laptop.db   # RUN_B came from another machine
+```
+
+Shows how pass rate, speed and memory changed for each model, and which tests now pass or fail. Only
+models (matched by name) and tests that are in both runs count.
+
+## Using llama.cpp
+
+Start one `llama-server` per model, then pass their addresses:
+
+```sh
+llama-server -m model-q4_K_M.gguf --port 8080 -c 8192
+llama-server -m model-q8_0.gguf   --port 8081 -c 8192
+
+uv run quanterpretation run starter.yaml --all --backend llamacpp \
+  --url http://localhost:8080,http://localhost:8081
+```
+
+- All the servers' models stay in memory during the run. If they don't fit together, test them one at
+  a time.
+- llama.cpp doesn't report memory use, so that column is empty.
+- To `compare` with an Ollama run, start the server with the same model name: `--alias NAME`.
 
 ## Reading the summary
 

@@ -26,8 +26,8 @@ memory on your machine *and* compares quant levels. whichllm is the closest new 
 - **Getting started:** whichllm needs no setup. We now have a starter suite, but you still
   need to pull models and wait for a run.
 - **Sharing results:** LocalScore has a community database. We keep results local only.
-- **Viewing results:** promptfoo has a web viewer. We make one HTML file per run, and can't compare
-  two runs yet (`compare` is planned for M4).
+- **Viewing results:** promptfoo has a web viewer. We make one HTML file per run, and compare two
+  runs in the terminal (`compare`).
 
 ## Ideas to be better
 

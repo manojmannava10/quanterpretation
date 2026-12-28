@@ -19,9 +19,6 @@ PositiveInt = Annotated[int, Field(gt=0)]
 PositiveFloat = Annotated[float, Field(gt=0)]
 Temperature = Annotated[float, Field(ge=0)]
 
-# Check types defined in the spec but not implemented yet, so we can say so clearly.
-PLANNED_CHECK_TYPES = {"llm_judge"}
-
 _REGEX_FLAGS = {
     "i": re.IGNORECASE,
     "ignorecase": re.IGNORECASE,
@@ -154,10 +151,17 @@ class PythonTestsCheck(_Strict):
         return v
 
 
+class LlmJudgeCheck(_Strict):
+    type: Literal["llm_judge"]
+    judge_model: Annotated[str, Field(min_length=1)]
+    rubric: Annotated[str, Field(min_length=1)]  # when the answer should pass
+
+
 CheckConfig = Annotated[
-    ExactCheck | RegexCheck | JsonSchemaCheck | PythonTestsCheck, Field(discriminator="type")
+    ExactCheck | RegexCheck | JsonSchemaCheck | PythonTestsCheck | LlmJudgeCheck,
+    Field(discriminator="type"),
 ]
-CHECK_TYPES = ("exact", "regex", "json_schema", "python_tests")
+CHECK_TYPES = ("exact", "regex", "json_schema", "python_tests", "llm_judge")
 
 
 # --- settings, tests, suite -----------------------------------------------------------
@@ -201,16 +205,6 @@ class SuiteTest(_Strict):
     timeout_s: PositiveFloat | None = None
     system: str | None = None
 
-    @field_validator("check", mode="before")
-    @classmethod
-    def _planned_types(cls, v: Any) -> Any:
-        if isinstance(v, dict) and v.get("type") in PLANNED_CHECK_TYPES:
-            raise ValueError(
-                f"check type '{v['type']}' isn't supported yet (planned for a later milestone). "
-                f"Supported now: {', '.join(CHECK_TYPES)}"
-            )
-        return v
-
 
 class Suite(_Strict):
     suite: Annotated[str, Field(min_length=1)]
@@ -224,6 +218,10 @@ class Suite(_Strict):
         if dupes:
             raise ValueError(f"duplicate test id(s): {', '.join(dupes)}. Each id must be unique")
         return self
+
+    def judge_models(self) -> list[str]:
+        checks = [t.check for t in self.tests]
+        return list(dict.fromkeys(c.judge_model for c in checks if isinstance(c, LlmJudgeCheck)))
 
     def settings_for(self, test: SuiteTest) -> Settings:
         overrides = test.model_dump(include=set(SETTING_FIELDS), exclude_none=True)

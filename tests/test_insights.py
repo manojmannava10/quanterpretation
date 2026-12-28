@@ -43,11 +43,20 @@ def test_limit_uses_the_rounded_size_people_see():
     assert best_within(summarise(model("m", "1", gb=2.54)), 2.5).model == "m"
 
 
-def test_never_picks_a_useless_or_unmeasured_model():
-    rows = model("wrong", "000", gb=1) + model("unmeasured", "111", gb=None)
+def test_never_picks_a_useless_model():
+    rows = model("wrong", "000", gb=1)
     assert best_within(summarise(rows)) is None
-    assert describe_best(summarise(rows)).startswith("No model to recommend")
-    assert describe_best(summarise(rows), 8).startswith("No model to recommend")
+    assert describe_best(summarise(rows)) == "No model to recommend: none passed a check."
+    assert describe_best(summarise(rows), 8) == "No model to recommend: none passed a check."
+
+
+def test_unmeasured_memory_only_matters_when_there_is_a_limit():
+    summaries = summarise(model("wrong", "000", gb=1) + model("unmeasured", "111", gb=None))
+    assert best_within(summaries).model == "unmeasured"
+    assert describe_best(summaries).endswith("Its memory use wasn't measured.")
+    assert best_within(summaries, 8) is None
+    assert describe_best(summaries, 8).startswith("Can't tell which models fit")
+    assert memory_steps(summaries) == []
 
 
 def test_describe_best_when_nothing_fits_ignores_useless_models():

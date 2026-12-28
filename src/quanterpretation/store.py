@@ -14,6 +14,11 @@ from typing import Any
 
 DEFAULT_DB = Path("quanterpretation.db")
 
+
+class StoreError(RuntimeError):
+    """The database can't be opened. The message says how to fix it."""
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY,
@@ -55,8 +60,12 @@ _ADDED_RESULT_COLUMNS = {
     "load_s": "REAL",
     "settings_hash": "TEXT",
     "reused": "INTEGER NOT NULL DEFAULT 0",
+    "verdict_key": "TEXT",
 }
-_REUSE_INDEX = "CREATE INDEX IF NOT EXISTS idx_results_reuse ON results(settings_hash, test_id)"
+_ADDED_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_results_reuse ON results(settings_hash, test_id)",
+    "CREATE INDEX IF NOT EXISTS idx_results_verdict ON results(verdict_key)",
+)
 
 
 @dataclass
@@ -84,6 +93,7 @@ class ResultRow:
     load_s: float | None = None  # model load time measured in the warm-up before this result
     settings_hash: str | None = None  # everything that affects the output or its timing
     reused: bool = False  # copied from an earlier run instead of generated in this one
+    verdict_key: str | None = None  # llm_judge only: what was judged, by which model
 
 
 _RESULT_COLUMNS = [f.name for f in fields(ResultRow)]
@@ -104,7 +114,7 @@ class Store:
             self.conn.executescript(SCHEMA)
             self._add_missing_columns()
         except sqlite3.Error as e:
-            raise RuntimeError(
+            raise StoreError(
                 f"Can't open results database {path}: {e}. Check the folder exists and is "
                 "writable, or pass a different --db path."
             ) from e
@@ -115,7 +125,8 @@ class Store:
         for name, sql_type in _ADDED_RESULT_COLUMNS.items():
             if name not in present:
                 self.conn.execute(f"ALTER TABLE results ADD COLUMN {name} {sql_type}")
-        self.conn.execute(_REUSE_INDEX)
+        for index in _ADDED_INDEXES:
+            self.conn.execute(index)
         self.conn.commit()
 
     def create_run(
@@ -145,14 +156,33 @@ class Store:
         self.conn.commit()
         return run_id
 
-    def add_result(self, row: ResultRow) -> None:
+    def add_result(self, row: ResultRow) -> int:
+        """Save a result and return its id."""
         cols = ", ".join(_RESULT_COLUMNS)
         params = ", ".join(f":{c}" for c in _RESULT_COLUMNS)
         values = asdict(row)
         values["passed"] = int(row.passed)
         values["reused"] = int(row.reused)
-        self.conn.execute(f"INSERT INTO results ({cols}) VALUES ({params})", values)
+        cur = self.conn.execute(f"INSERT INTO results ({cols}) VALUES ({params})", values)
         self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def set_verdict(self, result_id: int, row: ResultRow) -> None:
+        """Fill in a saved answer's score, once the judge model has seen it."""
+        self.conn.execute(
+            "UPDATE results SET passed = ?, score = ?, detail = ?, verdict_key = ? WHERE id = ?",
+            (int(row.passed), row.score, row.detail, row.verdict_key, result_id),
+        )
+        self.conn.commit()
+
+    def find_verdict(self, verdict_key: str) -> tuple[bool, float, str] | None:
+        """(passed, score, detail) from the last time exactly this was judged."""
+        record = self.conn.execute(
+            "SELECT passed, score, detail FROM results WHERE verdict_key = ? "
+            "ORDER BY id DESC LIMIT 1",
+            (verdict_key,),
+        ).fetchone()
+        return (bool(record[0]), record[1], record[2]) if record else None
 
     def results(self, run_id: str) -> list[ResultRow]:
         cur = self.conn.execute(
@@ -179,11 +209,17 @@ class Store:
 
     def latest_run_id(self) -> str | None:
         """The newest run that has results. Skips runs that stopped before saving any."""
-        row = self.conn.execute(
-            "SELECT id FROM runs WHERE EXISTS (SELECT 1 FROM results WHERE run_id = runs.id) "
-            "ORDER BY started_at DESC, rowid DESC LIMIT 1"
-        ).fetchone()
-        return row["id"] if row else None
+        newest = self.recent_runs(1)
+        return newest[0]["id"] if newest else None
+
+    def recent_runs(self, limit: int = 5) -> list[dict[str, Any]]:
+        """The newest runs that have results, newest first."""
+        cur = self.conn.execute(
+            "SELECT * FROM runs WHERE EXISTS (SELECT 1 FROM results WHERE run_id = runs.id) "
+            "ORDER BY started_at DESC, rowid DESC LIMIT ?",
+            (limit,),
+        )
+        return [dict(row) for row in cur.fetchall()]
 
     def close(self) -> None:
         self.conn.close()

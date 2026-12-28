@@ -1,0 +1,34 @@
+# llm_judge: another model grades answers that have no single right wording.
+# Use the strongest model you can run as judge, and not one that's being tested.
+suite: judge
+defaults:
+  temperature: 0
+  seed: 42
+  max_tokens: 256
+  num_ctx: 4096
+  repeats: 2
+  timeout_s: 120
+
+tests:
+  - id: summarise-email
+    category: summarisation
+    prompt: |
+      Summarise this email in one sentence.
+
+      Hi all, after today's call the client wants the new checkout page live by Friday, not next
+      month. To make that work we're dropping the wish list and moving Ines onto the project. The
+      budget has also been cut by 10%, so please don't book any more contractors. Thanks, Theo
+    check:
+      type: llm_judge
+      judge_model: llama3.2:3b-instruct-q8_0
+      rubric: Pass if the summary mentions both the Friday deadline and the budget cut, in one sentence.
+
+  - id: polite-refusal
+    category: writing
+    prompt: |
+      Write a short, polite reply turning down an invitation to speak at a conference in May. Give
+      a reason and leave the door open for next year.
+    check:
+      type: llm_judge
+      judge_model: llama3.2:3b-instruct-q8_0
+      rubric: Pass if the reply is polite, clearly says no, gives a reason, and mentions a future year.

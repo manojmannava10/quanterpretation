@@ -82,7 +82,7 @@ quanterpretation/
 ├── README.md
 ├── src/quanterpretation/
 │   ├── __init__.py
-│   ├── cli.py            # typer app: init, models, run, report (compare: M4)
+│   ├── cli.py            # typer app: init, models, run, report, compare
 │   ├── presets.py        # finds the ready-made suites for `init`
 │   ├── suites/
 │   │   └── starter.yaml  # ready-made suite, shipped in the package
@@ -95,7 +95,7 @@ quanterpretation/
 │   ├── backends/
 │   │   ├── base.py       # Backend protocol + GenerationResult dataclass
 │   │   ├── ollama.py
-│   │   └── llamacpp.py   # M4
+│   │   └── llamacpp.py
 │   ├── scorers/
 │   │   ├── base.py       # Scorer protocol + ScoreResult
 │   │   ├── exact.py
@@ -103,7 +103,7 @@ quanterpretation/
 │   │   ├── json_schema.py
 │   │   ├── python_tests.py
 │   │   ├── extract.py    # pulls code or JSON out of an answer
-│   │   └── llm_judge.py  # M4
+│   │   └── llm_judge.py
 │   └── report/
 │       ├── render.py
 │       ├── template.html.j2
@@ -161,9 +161,12 @@ Default base URL `http://localhost:11434`. **Verify field names against current 
 - Unload a model by sending a request with `keep_alive: 0`.
 
 ### llama.cpp server (second)
-- `POST /completion` returns a `timings` object (`prompt_n`, `prompt_ms`, `predicted_n`, `predicted_ms`, `predicted_per_second`).
-- An OpenAI-compatible endpoint at `/v1/chat/completions` also exists.
-- A server usually hosts one model, so treat each server URL as one model in config.
+- Use `POST /v1/chat/completions` with `stream: true`, which applies the model's chat template (`/completion` doesn't). The last chunk has `usage` and `timings` (`prompt_n`, `prompt_ms`, `predicted_n`, `predicted_ms`, `predicted_per_second`).
+- Send `cache_prompt: false`, or repeats look too fast.
+- `GET /v1/models`: name, size, quant and context size. `GET /props`: `build_info`.
+- A server usually hosts one model, so each server URL is one model. `--url` takes several, separated by commas. All of them stay loaded during the run.
+- The server fixes the context size when it starts, so `run` checks it against the suite's `num_ctx` first.
+- Memory use isn't reported, so it's left empty.
 
 ---
 
@@ -242,7 +245,7 @@ Per-test fields can override any `defaults` value. Validate everything with pyda
 | `regex` | `re.search` with `pattern`; optional `flags`. |
 | `json_schema` | Optionally extract JSON from fences/prose, then parse it and validate with `jsonschema`. Report the parse or validation error in `detail`. |
 | `python_tests` | Extract the code block, write code + tests to a temp dir, and run `python -I` in a subprocess with a timeout. It passes if the exit code is 0; on failure, capture stderr into `detail`. |
-| `llm_judge` | Ask `judge_model` to return JSON `{"pass": bool, "reason": str}` against the rubric, at temperature 0. Mark judge-scored results as such in the report. |
+| `llm_judge` | Ask `judge_model` to return JSON `{"pass": bool, "reason": str}` against the rubric, at temperature 0. Mark judge-scored results as such in the report. Answers are saved first and judged at the end of the run, when no tested Ollama model is loaded, so judging can't affect speed or memory numbers. Verdicts are reused if the answer, prompt, rubric and judge are the same. |
 
 Scorers must never crash the run. Any exception becomes `passed=False` with the error in `detail`.
 
@@ -306,7 +309,8 @@ quanterpretation run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
                           [--db PATH] [--no-cache]
 quanterpretation report [RUN_ID] [--out report.html] [--open]   # default: latest run
                           [--max-memory GB]     # best model within a limit
-quanterpretation compare RUN_A RUN_B            # M4; e.g. same suite, different machines
+quanterpretation compare RUN_A RUN_B            # e.g. same suite, different machines
+                          [--db PATH] [--db-b PATH]   # --db-b: RUN_B's file, if it's another one
 quanterpretation init [PRESET]                  # copy a ready-made suite into cwd (default: starter)
 ```
 
@@ -366,7 +370,7 @@ Rules for this and future presets (suites by job come later; each is one more YA
 **M4: Polish (week 2)**
 Built in three parts, each tested and committed separately:
 1. **Easier to start: done.** Starter suite (§13) and `init` command.
-2. **More features:** `compare` command, `llm_judge` scorer, llama.cpp backend.
+2. **More features: done.** `compare` command, `llm_judge` scorer, llama.cpp backend.
 3. **Release:** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
 
 **Stretch:** cloud API backends for local-vs-cloud comparison, a sweep over context lengths, and quantisation "quality cliff" detection (flagging where quality drops sharply between quant levels; the quant ladder in §12 already shows the differences).

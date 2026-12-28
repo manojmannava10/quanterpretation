@@ -12,6 +12,7 @@ from quanterpretation.cli import app
 from quanterpretation.metrics import summarise
 from quanterpretation.store import Store
 from tests.conftest import OLLAMA, SIMPLE_SUITE, chat_stream
+from tests.test_llamacpp_backend import FINAL, event, model_list, stream
 from tests.test_metrics import row
 
 runner = CliRunner()
@@ -233,3 +234,110 @@ def test_init_unknown_preset_lists_what_exists(tmp_path, monkeypatch):
     assert result.exit_code == 1
     assert "starter" in result.output
     assert list(tmp_path.iterdir()) == []
+
+
+def test_errors_are_printed_once(saved_run, tmp_path):
+    db, _ = saved_run
+    for args in (["report", "nope"], ["compare", "nope", "nope"]):
+        assert runner.invoke(app, [*args, "--db", str(db)]).output.count("Error:") == 1
+
+
+# --- compare --------------------------------------------------------------------------
+
+
+def save_run(db, rows, suite_hash="h") -> str:
+    with Store(db) as store:
+        run_id = store.create_run(
+            suite_name="s", suite_hash=suite_hash, backend="ollama", env={"cpu": "M2"}, settings={}
+        )
+        for r in rows:
+            r.run_id = run_id
+            store.add_result(r)
+    return run_id
+
+
+def test_compare_two_databases(tmp_path):
+    here, there = tmp_path / "a.db", tmp_path / "b.db"
+    a = save_run(here, [row("m", "x", total_s=2.0), row("m", "y")])
+    b = save_run(there, [row("m", "x", total_s=2.0, passed=False), row("m", "y")], "changed")
+    result = runner.invoke(app, ["compare", a, b, "--db", str(here), "--db-b", str(there)])
+    assert result.exit_code == 0, result.output
+    assert "100% → 50%" in result.output
+    assert "Now fails on m: x" in result.output
+    assert "suite file changed" in result.output
+    assert "reused" not in result.output
+
+
+def test_compare_says_when_speeds_are_not_new(tmp_path):
+    db = tmp_path / "a.db"
+    a, b = save_run(db, [row()]), save_run(db, [row(reused=True)])
+    output = runner.invoke(app, ["compare", a, b, "--db", str(db)]).output
+    assert "1 of 1 answers in B were reused" in output
+    assert "Every test has the same result" in output
+
+
+def test_compare_errors(tmp_path):
+    db = tmp_path / "a.db"
+    a, b = save_run(db, [row("m")]), save_run(db, [row("n")])
+    result = runner.invoke(app, ["compare", a, b, "--db", str(db)])
+    assert result.exit_code == 1
+    assert "nothing to compare" in result.output
+
+    result = runner.invoke(app, ["compare", a, "nope", "--db", str(db)])
+    assert result.exit_code == 1
+    assert f"{b}  s," in result.output  # lists runs you could have meant
+
+    missing = tmp_path / "missing.db"
+    assert runner.invoke(app, ["compare", a, b, "--db", str(missing)]).exit_code == 1
+    assert not missing.exists()
+
+
+# --- judges and llama.cpp -------------------------------------------------------------
+
+JUDGE_SUITE = """
+suite: s
+defaults: {repeats: 1}
+tests:
+  - {id: a, prompt: A, check: {type: llm_judge, judge_model: "%s", rubric: Good}}
+"""
+
+
+def test_judge_must_be_installed_before_anything_runs(fake_ollama, write_suite, tmp_path):
+    path = write_suite(JUDGE_SUITE % "ghost")
+    result = runner.invoke(app, ["run", str(path), "--all", "--db", str(tmp_path / "r.db")])
+    assert result.exit_code == 1
+    assert "Judge model(s) not installed: ghost" in result.output
+    assert fake_ollama.calls == []
+
+
+def test_warns_when_a_model_judges_itself(fake_ollama, write_suite, tmp_path):
+    fake_ollama.answer = lambda model, prompt: '{"reason": "fine", "pass": true}'
+    path = str(write_suite(JUDGE_SUITE % "tiny:q8"))
+    args = ["run", path, "--db", str(tmp_path / "r.db"), "--models"]
+    assert "judge its own" not in runner.invoke(app, [*args, "tiny:q4"]).output
+    result = runner.invoke(app, [*args, "tiny:q4,tiny:q8"])
+    assert result.exit_code == 0, result.output
+    assert "tiny:q8 will judge its own answers" in result.output
+
+
+def test_run_on_llamacpp(respx_mock, write_suite, tmp_path):
+    url = "http://localhost:8080"
+    respx_mock.get(f"{url}/v1/models").respond(json=model_list())
+    respx_mock.get(f"{url}/props").respond(json={"build_info": "b1"})
+    respx_mock.post(f"{url}/v1/chat/completions").mock(
+        side_effect=lambda _: stream(event("Canberra", "stop"), FINAL)
+    )
+    path = str(write_suite(SIMPLE_SUITE))
+    args = ["run", path, "--all", "--backend", "llamacpp", "--db", str(tmp_path / "r.db")]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "67%" in result.output
+
+
+def test_llamacpp_context_too_small_is_caught_early(respx_mock, write_suite, tmp_path):
+    respx_mock.get("http://localhost:8080/v1/models").respond(json=model_list(n_ctx=1024))
+    result = runner.invoke(
+        app, ["run", str(write_suite(SIMPLE_SUITE)), "--all", "--backend", "llamacpp"]
+    )
+    assert result.exit_code == 1
+    assert "-c 2048" in result.output

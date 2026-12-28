@@ -143,7 +143,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
   <p id="best" aria-live="polite">{{ best }}</p>
   <p class="limit"><label for="limit">Memory limit</label>
     <input id="limit" type="number" min="0" step="0.5" inputmode="decimal" placeholder="none" value="{{ '%g' % max_memory_gb if max_memory_gb is not none else '' }}"> GB</p>
-  <p class="sub note">Picks the most accurate model that fits, and the faster one in a tie. Your system and other apps need memory too, so set the limit below your machine's total.{% if unmeasured %} Left out because memory use wasn't measured: {{ unmeasured | join(', ') }}.{% endif %}</p>
+  <p class="sub note">Picks the most accurate model that fits, and the faster one in a tie. Your system and other apps need memory too, so set the limit below your machine's total.{% if unmeasured %} With a limit, these are left out because their memory use wasn't measured: {{ unmeasured | join(', ') }}.{% endif %}</p>
 </section>
 
 <section>
@@ -152,7 +152,8 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
   <div class="legend">
     <span style="--key: var(--accent)">Best trade-offs: no other model does as well on both</span>
     <span style="--key: var(--muted-mark)">Other models</span>
-    <span class="no-key">Bigger dot = more memory</span>
+    {% if summaries | selectattr('memory_bytes') | list %}<span class="no-key">Bigger dot = more memory</span>{% endif %}
+
   </div>
   <div id="chart" role="img" aria-label="Pass rate against median time per answer for each model. The leaderboard below has the same numbers."></div>
   {% if not_charted %}
@@ -246,14 +247,14 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 
 <section>
   <h2>Every test</h2>
-  <p class="sub">Select a result to see the answers and why they passed or failed.</p>
+  <p class="sub">Select a result to see the answers and why they passed or failed.{% if judged %} Another model judged {{ judged }} of the {{ n_results }} answers, and judges can be wrong.{% endif %}</p>
   <div class="scroll">
   <table class="tiles" id="grid">
     <thead><tr><th scope="col">Test</th>{% for m in models %}<th scope="col">{{ m }}</th>{% endfor %}</tr></thead>
     <tbody>
     {% for row in grid %}
       {% set t = loop.index0 %}
-      <tr><th scope="row">{{ row.test }}<small>{{ row.category }}</small></th>
+      <tr><th scope="row">{{ row.test }}<small>{{ row.category }}{% if row.judged %} · judged by a model{% endif %}</small></th>
       {% for c in row.cells %}
         {% if c %}<td class="slot"><button type="button" class="cell {{ c.status }}" data-t="{{ t }}" data-m="{{ loop.index0 }}" aria-label="{{ row.test }}, {{ models[loop.index0] }}: {{ c.label }}, {{ c.passed }} of {{ c.total }} passed. Show answers."><b>{{ c.icon }}</b>{{ c.passed }}/{{ c.total }}</button></td>
         {% else %}<td class="none">–</td>{% endif %}
@@ -419,10 +420,11 @@ addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout
 
 // --- best model within a memory limit. The answers are worked out in Python (insights.py). ---
 $("limit").addEventListener("input", () => {
-  const field = $("limit"), limit = field.valueAsNumber, { any, steps } = DATA.best;
+  const field = $("limit"), limit = field.valueAsNumber, { any, steps, no_steps } = DATA.best;
   if (field.validity.badInput) return; // half-typed
   const fits = steps.filter(([gb]) => gb <= limit);
-  if (Number.isNaN(limit) || !steps.length) $("best").textContent = any;
+  if (Number.isNaN(limit)) $("best").textContent = any;
+  else if (!steps.length) $("best").textContent = no_steps;
   else if (fits.length) $("best").textContent = fits[fits.length - 1][1];
   else $("best").textContent = `Nothing useful fits in ${limit} GB. The smallest option needs ${steps[0][0].toFixed(1)} GB.`;
 });

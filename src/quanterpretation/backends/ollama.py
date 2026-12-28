@@ -77,6 +77,8 @@ class OllamaBackend:
                 "num_predict": options.max_tokens,
             },
         }
+        if options.json_schema:
+            payload["format"] = options.json_schema
         start = time.perf_counter()
         ttft_s: float | None = None
         parts: list[str] = []
