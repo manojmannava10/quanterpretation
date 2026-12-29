@@ -61,11 +61,23 @@ _ADDED_RESULT_COLUMNS = {
     "settings_hash": "TEXT",
     "reused": "INTEGER NOT NULL DEFAULT 0",
     "verdict_key": "TEXT",
+    "checks_json": "TEXT",
 }
 _ADDED_INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_results_reuse ON results(settings_hash, test_id)",
     "CREATE INDEX IF NOT EXISTS idx_results_verdict ON results(verdict_key)",
 )
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """The verdict on one check. Pass rates and skills count these."""
+
+    name: str | None  # None if it's the test's only check
+    category: str
+    scorer: str
+    passed: bool
+    detail: str
 
 
 @dataclass
@@ -94,6 +106,17 @@ class ResultRow:
     settings_hash: str | None = None  # everything that affects the output or its timing
     reused: bool = False  # copied from an earlier run instead of generated in this one
     verdict_key: str | None = None  # llm_judge only: what was judged, by which model
+    checks_json: str | None = None  # tests with several checks: the verdict on each
+
+    @property
+    def checks(self) -> list[CheckResult]:
+        if self.checks_json:
+            return [CheckResult(**c) for c in json.loads(self.checks_json)]
+        return [CheckResult(None, self.category, self.scorer, self.passed, self.detail)]
+
+    def label(self, check: CheckResult) -> str:
+        """How reports name one check, e.g. "refund-case: total"."""
+        return f"{self.test_id}: {check.name}" if check.name else self.test_id
 
 
 _RESULT_COLUMNS = [f.name for f in fields(ResultRow)]

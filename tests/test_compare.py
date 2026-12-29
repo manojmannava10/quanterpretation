@@ -27,3 +27,12 @@ def test_a_test_counts_as_solved_on_more_than_half_of_its_repeats():
 def test_nothing_in_common():
     assert compare_runs([row("m", "a")], [row("m", "b")]).changes == ()
     assert compare_runs([row("m")], [row("n")]).changes == ()
+
+
+def test_names_the_check_that_changed():
+    def case(total):
+        return [row("m", "case", checks={"queue": ("x", True), "total": ("x", total)})]
+
+    (change,) = compare_runs(case(True), case(False)).changes
+    assert change.now_fails == ("case: total",)
+    assert (change.before.pass_rate, change.after.pass_rate) == (1.0, 0.5)

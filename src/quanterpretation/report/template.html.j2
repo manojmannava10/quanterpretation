@@ -98,6 +98,8 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 pre { margin: 6px 0 0; padding: 12px; border-radius: 8px; background: var(--page); border: 1px solid var(--grid); white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 .why { margin-top: 8px; font-size: 13px; color: var(--ink-2); }
 #best { font-size: 18px; margin-top: 8px; overflow-wrap: anywhere; }
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { margin: 6px 0; }
 .limit { margin-top: 12px; }
 #limit { font: inherit; width: 90px; margin: 0 4px 0 8px; padding: 6px 10px; color: var(--ink); background: var(--page); border: 1px solid var(--axis); border-radius: 8px; }
 .note { font-size: 13px; margin-top: 12px; }
@@ -111,7 +113,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 <header>
   <div>
     <h1>{{ suite }}</h1>
-    <p class="sub">{{ started }} · {{ models | length }} model{{ '' if models | length == 1 else 's' }} · {{ n_tests }} test{{ '' if n_tests == 1 else 's' }} · {{ n_results }} answers</p>
+    <p class="sub">{{ started }} · {{ models | length }} model{{ '' if models | length == 1 else 's' }} · {{ n_tests }} test{{ '' if n_tests == 1 else 's' }} · {{ n_results }} answers{% if n_checks != n_results %} · {{ n_checks }} checks{% endif %}</p>
   </div>
   <button class="plain" id="theme" type="button">Switch theme</button>
 </header>
@@ -193,7 +195,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 <section>
   <h2>What smaller quants cost you</h2>
   {% if ladders %}
-  <p class="sub">The same model at different quant levels. A test counts as solved if more than half of its repeats passed.</p>
+  <p class="sub">The same model at different quant levels. A check counts as passed if more than half of its repeats passed.</p>
   {% for ladder in ladders %}
   <h3 class="ladder">{{ ladder.name }}</h3>
   {% for rung in ladder.rungs if rung.verdict %}
@@ -201,14 +203,14 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
   {% endfor %}
   <div class="scroll">
   <table>
-    <thead><tr><th scope="col">Quant</th><th scope="col" class="n">Memory</th><th scope="col" class="n">Time per answer</th><th scope="col" class="n">Tests solved</th><th scope="col">Lost</th><th scope="col">Gained</th></tr></thead>
+    <thead><tr><th scope="col">Quant</th><th scope="col" class="n">Memory</th><th scope="col" class="n">Time per answer</th><th scope="col" class="n">Checks passed</th><th scope="col">Lost</th><th scope="col">Gained</th></tr></thead>
     <tbody>
     {% for rung in ladder.rungs %}
       <tr>
         <th scope="row">{{ rung.label }}</th>
         <td class="n">{{ (rung.summary.memory_bytes / 1e9 if rung.summary.memory_bytes else none) | num('.1f', ' GB') }}</td>
         <td class="n">{{ rung.summary.median_latency_s | num('.2f', ' s') }}</td>
-        <td class="n">{{ rung.solved }} of {{ rung.tests }}</td>
+        <td class="n">{{ rung.solved }} of {{ rung.checks }}</td>
         {% if rung.verdict %}
         <td class="ids">{{ rung.lost | join(', ') or 'none' }}</td>
         <td class="ids">{{ rung.gained | join(', ') or 'none' }}</td>
@@ -227,14 +229,17 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 </section>
 
 <section>
-  <h2>Pass rate by category</h2>
+  <h2>What each model is good at</h2>
+  <p class="sub">Pass rate for each category of check.</p>
   <div class="scroll">
   <table class="tiles">
-    <thead><tr><th scope="col">Model</th>{% for c in heatmap.categories %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+    <thead><tr><th scope="col">Category</th>{% for row in heatmap.rows %}<th scope="col">{{ row.model }}</th>{% endfor %}</tr></thead>
     <tbody>
-    {% for row in heatmap.rows %}
-      <tr><th scope="row">{{ row.model }}</th>
-      {% for c in row.cells %}
+    {% for category in heatmap.categories %}
+      {% set i = loop.index0 %}
+      <tr><th scope="row">{{ category }}</th>
+      {% for row in heatmap.rows %}
+        {% set c = row.cells[i] %}
         {% if c %}<td class="heat h{{ c.step }}">{{ (c.rate * 100) | num('.0f', '%') }}<small>{{ c.passed }} of {{ c.total }}</small></td>
         {% else %}<td class="none">–</td>{% endif %}
       {% endfor %}
@@ -254,7 +259,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
     <tbody>
     {% for row in grid %}
       {% set t = loop.index0 %}
-      <tr><th scope="row">{{ row.test }}<small>{{ row.category }}{% if row.judged %} · judged by a model{% endif %}</small></th>
+      <tr><th scope="row">{{ row.test }}<small>{{ row.about }}{% if row.judged %} · judged by a model{% endif %}</small></th>
       {% for c in row.cells %}
         {% if c %}<td class="slot"><button type="button" class="cell {{ c.status }}" data-t="{{ t }}" data-m="{{ loop.index0 }}" aria-label="{{ row.test }}, {{ models[loop.index0] }}: {{ c.label }}, {{ c.passed }} of {{ c.total }} passed. Show answers."><b>{{ c.icon }}</b>{{ c.passed }}/{{ c.total }}</button></td>
         {% else %}<td class="none">–</td>{% endif %}
@@ -264,7 +269,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
     </tbody>
   </table>
   </div>
-  <p class="sub" style="font-size:13px;margin-top:12px">✓ every repeat passed · ✗ every repeat failed · ~ some passed · ! no answer was generated</p>
+  <p class="sub" style="font-size:13px;margin-top:12px">✓ every check passed · ✗ every check failed · ~ some passed · ! no answer was generated</p>
 </section>
 
 <section>
@@ -465,16 +470,28 @@ $("grid").addEventListener("click", (event) => {
   $("detail-model").textContent = DATA.models[m];
   $("answers").replaceChildren(...DATA.answers[t][m].map((a) => {
     const box = el("div", "answer");
-    const verdict = a.error ? "! No answer" : a.passed ? "✓ Passed" : "✗ Failed";
+    const good = (a.checks || []).filter((c) => c.passed).length;
+    const verdict = a.error ? "! No answer" : a.passed ? "✓ Passed"
+      : good ? `~ ${good} of ${a.checks.length} checks passed` : "✗ Failed";
     box.append(el("h3", "", `Repeat ${a.repeat}: ${verdict}`));
-    const facts = [a.scorer && `${a.scorer} check`, a.total_s !== null && `${a.total_s.toFixed(2)} s`,
+    const facts = [a.checks ? `${a.checks.length} checks` : a.scorer && `${a.scorer} check`, a.total_s !== null && `${a.total_s.toFixed(2)} s`,
       a.output_tokens !== null && `${a.output_tokens} token${a.output_tokens === 1 ? "" : "s"}`, a.reused && "reused from an earlier run"];
     box.append(el("small", "", facts.filter(Boolean).join(" · ")));
     if (a.error) {
       box.append(el("p", "why", "Error"), el("pre", "", a.error));
     } else {
       box.append(el("p", "why", "Model's answer"), el("pre", "", a.output || "(empty)"));
-      if (a.detail) box.append(el("p", "why", a.passed ? "Why it passed" : "Why it failed"), el("pre", "", a.detail));
+      if (a.checks) {
+        box.append(el("p", "why", "Checks"));
+        const list = el("ul", "checks");
+        a.checks.forEach((c) => {
+          const item = el("li", "", `${c.passed ? "✓" : "✗"} ${c.name} `);
+          item.append(el("small", "", c.category));
+          if (!c.passed) item.append(el("pre", "", c.detail));
+          list.append(item);
+        });
+        box.append(list);
+      } else if (a.detail) box.append(el("p", "why", a.passed ? "Why it passed" : "Why it failed"), el("pre", "", a.detail));
     }
     return box;
   }));

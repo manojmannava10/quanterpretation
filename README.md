@@ -50,20 +50,46 @@ reuses finished results; pass `--no-cache` to measure again.
 
 ## Ready-made suites
 
-| Command | Tests |
+| Command | What the model has to do |
 |---|---|
-| `quanterpretation init` | **starter**: 15 general tests. Extraction, JSON output, coding, reasoning, following instructions |
-| `quanterpretation init developer` | 13 tests: fixing bugs, writing functions, SQL, reading logs and errors |
-| `quanterpretation init support` | 14 tests: sorting tickets, applying a refund policy, answering from a help page, replies |
-| `quanterpretation init office` | 14 tests: meeting notes, invoices, calendars, expenses, short messages |
-| `quanterpretation init analyst` | 14 tests: SQL, small data functions, reading tables, statistics |
+| `quanterpretation init` | **starter**: 15 short general tests, one thing each. A good example to copy from |
+| `quanterpretation init developer` | Fix bugs, write code and SQL, read logs and docs, sort issues, write commit messages |
+| `quanterpretation init support` | Read emails, sort tickets, apply a refund policy, answer from a help page, write replies |
+| `quanterpretation init office` | Meeting notes, calendars, expenses, a staff handbook, short messages, small scripts |
+| `quanterpretation init analyst` | SQL, small data functions, reading tables, statistics, report sentences |
 
-Each one copies a YAML file into your folder for you to run and edit, and never replaces one you've
-already edited. Some tests are easy and some are hard, so weak and strong models get different
-scores. For scale, a 3B model passes about 35% to 50% of the job suites.
+**Each job suite covers the same 12 skills in 8 or 9 prompts:** extraction, classification, structured
+output, questions about a document, reasoning, math, coding, writing, following instructions,
+languages, honesty (saying so when something isn't there) and trick resistance (ignoring orders
+hidden in a text). One answer is checked for several things, so you get close to 40 results from a
+short run: about 15 to 30 seconds per 3B model on an M2 Pro.
 
-They show how models do on our questions, not on your work. For an answer you can rely on, swap in
-prompts you really use. The comments at the top of `starter.yaml` explain the kinds of check.
+`init` copies a YAML file into your folder for you to run and edit, and never replaces one you've
+already edited. Some checks are easy and some are hard, so weak and strong models get different
+scores. For scale, a 3B model passes about 55% to 75% of the checks in the job suites.
+
+They show how models do on our questions, not on your work. With 2 to 7 checks per skill, a
+skill's score is a hint, not proof. For an answer you can rely on, swap in prompts you really use.
+The comments at the top of `starter.yaml` explain the kinds of check.
+
+### Checking several things in one answer
+
+Use `checks` instead of `check`. Every check counts as one point, for its own category:
+
+```yaml
+- id: refund-email
+  prompt: |
+    Reply with 2 lines, "Queue: <billing or delivery>" and "Refund: $<amount>". ...
+  checks:
+    - name: queue
+      category: classification
+      check: {type: regex, pattern: 'Queue: billing'}
+    - name: refund
+      category: math
+      check: {type: regex, pattern: 'Refund: \$42\b'}
+```
+
+`llm_judge` can't be one of several checks; give it a test of its own.
 
 ## Letting a model judge
 
@@ -84,7 +110,7 @@ doesn't affect the timings.
 
 ## The report
 
-![Report: quality against speed, a leaderboard, and what the smaller quant loses](docs/report.png)
+![Report: quality against speed, a leaderboard, and pass rates for 12 skills](docs/report.png)
 
 `quanterpretation report` writes `report.html`: a quality vs. speed chart, a sortable leaderboard,
 pass rates by category, every answer with the reason it passed or failed, and any flaky tests. It's
@@ -93,7 +119,7 @@ one file that works offline. It also answers two questions directly:
 - **Which model should I use in X GB?** Type a limit on the page, or pass `--max-memory 8` to get the
   answer in the terminal too. It picks the most accurate model that fits; ties go to the faster one.
 - **What does a smaller quant cost me?** If you ran one model at two or more quant levels, you'll see
-  the memory and time saved, and exactly which of your tests the smaller one loses or gains.
+  the memory and time saved, and exactly which of your checks the smaller one loses or gains.
 
 ```sh
 quanterpretation report                         # latest run
@@ -110,7 +136,7 @@ quanterpretation compare RUN_A RUN_B                    # e.g. before and after 
 quanterpretation compare RUN_A RUN_B --db-b laptop.db   # RUN_B came from another machine
 ```
 
-Shows how pass rate, speed and memory changed for each model, and which tests now pass or fail. Only
+Shows how pass rate, speed and memory changed for each model, and which checks now pass or fail. Only
 models (matched by name) and tests that are in both runs count.
 
 ## Using llama.cpp
@@ -135,7 +161,7 @@ quanterpretation run starter.yaml --all --backend llamacpp \
 | Column | Meaning |
 |---|---|
 | ★ | On the Pareto frontier: no other model does as well on both speed and pass rate |
-| Correct/min | Right answers per minute: pass rate x (60 / average seconds per test) |
+| Correct/min | Right answers per minute: pass rate x (60 / average seconds per answer) |
 | TTFT | Time to first token: how long until the answer starts |
 | Time | Median seconds for a whole answer |
 | Mem | Memory the loaded model uses |

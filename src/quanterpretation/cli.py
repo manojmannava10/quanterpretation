@@ -217,11 +217,13 @@ def run(
     _check_context(suite, targets)
 
     steps = total_steps(suite, len(targets), repeats)
+    n_checks = sum(len(t.all_checks()) for t in suite.tests)
+    several = f" with {n_checks} checks" if n_checks > len(suite.tests) else ""
     console.print(
-        f"Suite [bold]{suite.suite}[/]: {len(suite.tests)} tests x {len(targets)} model(s) "
-        f"= {steps} generations"
+        f"Suite [bold]{suite.suite}[/]: {len(suite.tests)} tests{several} "
+        f"x {len(targets)} model(s) = {steps} answers"
     )
-    if any(t.check.type == "python_tests" for t in suite.tests):
+    if any(c.type == "python_tests" for t in suite.tests for c in t.all_checks()):
         console.print(
             "[yellow]Note:[/] python_tests checks run model-written code on this machine. "
             "This is not a security sandbox."
@@ -252,6 +254,8 @@ def run(
                 mark = {True: "[green]pass[/]", False: "[red]fail[/]", None: "to be judged"}[
                     ev.passed
                 ]
+                if ev.checks and ev.checks[0] not in (0, ev.checks[1]):
+                    mark = f"[yellow]{ev.checks[0]} of {ev.checks[1]}[/]"
                 progress.update(
                     task,
                     advance=1,
@@ -287,11 +291,13 @@ def run(
         summaries = summarise(rows)
 
     console.print(_summary_table(summaries))
+    if len(suite.tests) < n_checks and len(summaries) <= MAX_SKILL_COLUMNS:
+        console.print(_skills_table(summaries))
     for s in summaries:
         if s.errors:
             first = next(r.error for r in rows if r.model == s.model and r.error)
             console.print(
-                f"[red]{s.errors} of {s.total} generations failed[/] on {s.model} "
+                f"[red]{s.errors} of {s.answers} generations failed[/] on {s.model} "
                 f"(counted as wrong). First error: {escape(first)}"
             )
         if s.flaky_tests:
@@ -361,6 +367,21 @@ def report(
         console.print("[yellow]Couldn't open a browser.[/] Open the file yourself.")
 
 
+MAX_SKILL_COLUMNS = 4  # more models than this don't fit across a terminal; the report has them
+
+
+def _skills_table(summaries: list[ModelSummary]) -> Table:
+    """What each model is good and bad at: one row per category."""
+    table = Table(title="Skills", box=box.SIMPLE_HEAD, pad_edge=False, padding=(0, 1, 0, 0))
+    table.add_column("Category", style="bold", no_wrap=True)
+    for s in summaries:
+        table.add_column(escape(s.model), justify="right", overflow="fold")
+    for category in dict.fromkeys(c for s in summaries for c in s.category_pass_rates):
+        rates = [s.category_pass_rates.get(category) for s in summaries]
+        table.add_row(escape(category), *(_fmt(rate, ".0%") for rate in rates))
+    return table
+
+
 def _run_line(run: dict[str, Any]) -> str:
     started = datetime.fromisoformat(run["started_at"]).astimezone()
     return f"{run['id']}  {run['suite_name']}, {started.day} {started:%b %Y %H:%M}"
@@ -422,7 +443,7 @@ def compare(
     if result.skipped_models:
         console.print(f"Models only in one run: {', '.join(result.skipped_models)}")
     if reused := sum(c.after.reused for c in result.changes):
-        total = sum(c.after.total for c in result.changes)
+        total = sum(c.after.answers for c in result.changes)
         console.print(
             f"[yellow]Note:[/] {reused} of {total} answers in B were reused from an earlier run, "
             "so their speeds aren't new. Run with --no-cache to measure again."

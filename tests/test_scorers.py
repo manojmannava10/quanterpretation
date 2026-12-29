@@ -7,6 +7,7 @@ import pytest
 from quanterpretation.config import ExactCheck, JsonSchemaCheck, PythonTestsCheck, RegexCheck
 from quanterpretation.scorers import SCORERS, score_output
 from quanterpretation.scorers.exact import normalize_text
+from quanterpretation.scorers.extract import python_code
 
 
 def exact(expected, normalize=False) -> ExactCheck:
@@ -225,3 +226,15 @@ def test_model_code_cannot_see_our_environment_variables(monkeypatch):
 
 def test_empty_answer_has_no_code():
     assert "no code" in score_output("  \n", pytests("assert True")).detail
+
+
+def test_functions_split_over_two_blocks_are_joined():
+    first, second = "def a():\n    return 1", "def b():\n    return a() + 1"
+    example = "print(a())"
+    text = "\n".join(f"```python\n{code}\n```\nand" for code in (first, second, example))
+    code = python_code(text)
+    assert first in code and second in code and example not in code
+    # A second attempt at the same function doesn't replace the first.
+    again = "def a():\n    return 2"
+    assert again not in python_code(f"```\n{first}\n```\nor\n```\n{again}\n```")
+    assert "B = 2" in python_code("```\nA = 1\n```\n```\nB = 2\n```")

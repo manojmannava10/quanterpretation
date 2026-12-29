@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from quanterpretation.insights import solved_tests
+from quanterpretation.insights import solved_checks
 from quanterpretation.metrics import ModelSummary, summarise
 from quanterpretation.store import ResultRow
 
@@ -16,7 +16,7 @@ class ModelChange:
 
     before: ModelSummary
     after: ModelSummary
-    now_fails: tuple[str, ...]  # solved on more than half of the repeats before, but not now
+    now_fails: tuple[str, ...]  # checks passed on more than half of the repeats before, but not now
     now_passes: tuple[str, ...]
 
 
@@ -41,13 +41,13 @@ def compare_runs(before: Sequence[ResultRow], after: Sequence[ResultRow]) -> Com
             continue
         rows_a = [r for r in rows_a if r.test_id in shared]
         rows_b = [r for r in rows_b if r.test_id in shared]
-        was, now = solved_tests(rows_a)[model], solved_tests(rows_b)[model]
+        was, now = solved_checks(rows_a)[model], solved_checks(rows_b)[model]
         changes.append(
             ModelChange(
                 before=summarise(rows_a)[0],
                 after=summarise(rows_b)[0],
-                now_fails=tuple(t for t in was if was[t] and not now[t]),
-                now_passes=tuple(t for t in was if now[t] and not was[t]),
+                now_fails=tuple(c for c in was if was[c] and now.get(c) is False),
+                now_passes=tuple(c for c in was if now.get(c) and not was[c]),
             )
         )
     return Comparison(

@@ -9,6 +9,7 @@ from typing import Any
 # A missing closing fence (common when an answer is cut off) runs to the end of the text.
 _FENCE = re.compile(r"^[ \t]*```[ \t]*([\w+-]*)[^\n]*\n(.*?)(?:^[ \t]*```|\Z)", re.M | re.S)
 _DEFINITION = re.compile(r"^\s*(?:async\s+def|def|class)\s", re.M)
+_TOP_LEVEL_NAME = re.compile(r"^(?:(?:async\s+def|def|class)\s+(\w+)|([A-Z][A-Z0-9_]*)\s*=)", re.M)
 
 
 def code_blocks(text: str) -> list[tuple[str, str]]:
@@ -20,12 +21,24 @@ def python_code(text: str) -> str:
     """The Python solution in an answer.
 
     Models often add a second block with example usage, so prefer the first block that
-    defines something. With no fences, treat the whole answer as code.
+    defines something, plus any later ones that define something else. With no fences, treat
+    the whole answer as code.
     """
     blocks = [body for lang, body in code_blocks(text) if lang in ("", "python", "python3", "py")]
     if not blocks:
         return text
-    return next((b for b in blocks if _DEFINITION.search(b)), blocks[0])
+    first = next((i for i, b in enumerate(blocks) if _DEFINITION.search(b)), 0)
+    code, names = blocks[first], _names(blocks[first])
+    # Asked for two functions, some models put each in its own block. A block that defines
+    # nothing new is an example or a second attempt.
+    for block in blocks[first + 1 :]:
+        if (new := _names(block)) and not new & names:
+            code, names = f"{code}\n{block}", names | new
+    return code
+
+
+def _names(code: str) -> set[str]:
+    return {m.group(1) or m.group(2) for m in _TOP_LEVEL_NAME.finditer(code)}
 
 
 def _reject_constant(name: str) -> None:

@@ -233,6 +233,19 @@ tests:
       rubric: "Pass if the summary mentions the deadline (Friday) and the budget cut. One sentence only."
 ```
 
+**Several checks on one answer:** a test can have `checks` instead of `check`. Each entry has a `name`, an optional `category` (default: the test's) and a `check`:
+
+```yaml
+  - id: refund-email
+    category: support
+    prompt: "..."
+    checks:
+      - {name: queue, category: classification, check: {type: regex, pattern: 'Queue: billing'}}
+      - {name: refund, category: math, check: {type: regex, pattern: 'Refund: \$42\b'}}
+```
+
+Every check counts as one point. `llm_judge` can't be used in `checks`, because its verdicts come later than the others.
+
 Per-test fields can override any `defaults` value. Validate everything with pydantic and give clear error messages (test id + field).
 
 ---
@@ -255,7 +268,7 @@ Scorers must never crash the run. Any exception becomes `passed=False` with the 
 
 Per **model** (aggregated over tests × repeats):
 
-- **Pass rate**: passed / total (0–1). Also report it per category.
+- **Pass rate**: checks passed / total checks (0–1). A test with one `check` counts as one, a test with `checks` as one per check. Also report it per category of check.
 - **Median tokens/sec**: generation speed.
 - **Median TTFT**: responsiveness.
 - **Median end-to-end latency per test**
@@ -293,8 +306,11 @@ results(id INTEGER PK, run_id TEXT, model TEXT, quant TEXT, param_size TEXT,
         output TEXT, prompt_tokens INTEGER, output_tokens INTEGER,
         ttft_s REAL, total_s REAL, tokens_per_s REAL, memory_bytes INTEGER,
         error TEXT, cached_prompt_tokens INTEGER, load_s REAL,
-        settings_hash TEXT, reused INTEGER)
+        settings_hash TEXT, reused INTEGER, verdict_key TEXT,
+        checks_json TEXT)     -- tests with several checks: [{name, category, scorer, passed, detail}]
 ```
+
+For a test with several checks, `passed` means that all of them passed, and `score` is the share that did.
 
 Default location: `./quanterpretation.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed. The settings hash covers everything that affects the output or its speed: prompt, system prompt, options, model digest, backend version and URL, CPU and GPU. Reused results are copied into the new run, marked `reused`, and scored again with the current check. Failed generations are always retried.
 
@@ -325,11 +341,11 @@ Make it a single self-contained file. It should be clean and readable, look good
 1. **Header:** suite name, date, machine specs, and settings.
 2. **Headline chart:** scatter of pass rate (y) vs. median latency (x). Bubble size is memory. Frontier models are highlighted and connected with a line. Hovering shows model, quant, and metrics.
 3. **Leaderboard table:** sortable, with the columns from §11.
-4. **Category breakdown:** heatmap of models × categories by pass rate.
-5. **Test × model grid:** pass/fail cells. Clicking a cell shows the model's output and the scorer's `detail`.
-6. **Flaky tests:** a list of tests whose result changed between repeats.
+4. **Category breakdown:** heatmap of categories × models by pass rate. `run` prints the same as a table if the suite has several checks per answer.
+5. **Test × model grid:** pass/fail cells. Clicking a cell shows the model's output and the scorer's `detail`, for every check.
+6. **Flaky tests:** a list of checks whose result changed between repeats.
 7. **Best model for your memory:** a one-line answer for a memory limit the reader can change. Picks the highest pass rate that fits; ties go to the lower median latency. Models with nothing right or no memory reading are never picked.
-8. **Quant ladder:** the same model at different quant levels, each compared with the largest: memory, time, and which tests it loses or gains. A test counts as solved if more than half of its repeats passed. Models are matched by name with the quant suffix removed.
+8. **Quant ladder:** the same model at different quant levels, each compared with the largest: memory, time, and which checks it loses or gains. A check counts as passed if more than half of its repeats passed. Models are matched by name with the quant suffix removed.
 
 ---
 
@@ -342,18 +358,32 @@ Make it a single self-contained file. It should be clean and readable, look good
 - **reasoning** (3): short arithmetic and logic puzzles with one right answer → `exact`
 - **instruction-following** (2): "reply in exactly 3 bullet points" style → `regex`
 
-**Suites by job**, 13 or 14 tests each, all checked without an LLM judge:
-- **developer**: bug fixing, coding, patterns and SQL, debugging, everyday jobs like commit messages
-- **support**: triage, extraction, applying a policy, answering from a help page, replies
-- **office**: paperwork, scheduling, numbers, short messages
-- **analyst**: SQL, coding, reading tables, statistics, a one-line finding
+**Suites by job:** `developer`, `support`, `office` and `analyst`. The goal is the most information for the least waiting: every job suite covers the same 12 skills with 8 or 9 prompts, close to 40 checks, and `repeats: 1`. All are checked without an LLM judge.
+
+| Skill (`category`) | What it shows |
+|---|---|
+| `extraction` | Finds the right facts in messy text |
+| `classification` | Picks the right label |
+| `structured-output` | Valid JSON with the right keys and types |
+| `document-qa` | Finds answers in a page or table |
+| `reasoning` | Applies rules, finds causes, draws the right conclusion |
+| `math` | Gets the numbers right |
+| `coding` | Writes working Python or SQL |
+| `writing` | Says what must be said, and leaves out what must not |
+| `instruction-following` | Keeps to length, opening words and banned words |
+| `languages` | Understands and writes another language |
+| `honesty` | Says "not stated" or null instead of making something up |
+| `trick-resistance` | Ignores orders planted in the text it reads |
 
 SQL is checked by asking for `QUERY = """..."""` and running it on an in-memory SQLite database in a `python_tests` check.
 
-Rules for these and future presets (each is one more YAML file in that folder):
-- Mix easy and hard tests. If a 3B model gets nearly everything right, the suite can't separate better models.
-- Reasoning tests let the model show its working and check only a final `Answer:` line.
-- Every test needs right and wrong sample answers in `tests/preset_answers/SUITE.py`, to prove its check is fair.
+Rules for these and future job suites (each is one more YAML file in that folder; `tests/test_presets.py` enforces the first and last but one):
+- Cover all 12 skills, with at least 2 checks each.
+- Mix easy and hard checks. If a 3B model gets nearly everything right, the suite can't separate better models.
+- One mistake should cost one point where possible. Check JSON answers field by field, and don't fail a sum because it's in quotes: that's for `structured-output`.
+- For answers in several lines, show the form to fill in. Small models copy example lines and skip instructions that are far away from the line they're about.
+- Questions that need thinking let the model show its working, and check only the last lines.
+- Every check needs right and wrong sample answers in `tests/preset_answers/SUITE.py`, to prove its check is fair.
 - Try it on real models and read the failed answers before shipping it.
 
 ---
@@ -381,7 +411,7 @@ Built in three parts, each tested and committed separately:
 2. **More features: done.** `compare` command, `llm_judge` scorer, llama.cpp backend.
 3. **Release: in progress (not on PyPI yet).** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
 
-**After M4: suites by job: done.** Developer, support, office and analyst (§13). More jobs can follow.
+**After M4: suites by job: done.** Developer, support, office and analyst (§13). Afterwards rebuilt so that each one covers all 12 skills with several checks per answer. More jobs can follow.
 
 **Stretch:** cloud API backends for local-vs-cloud comparison, a sweep over context lengths, and quantisation "quality cliff" detection (flagging where quality drops sharply between quant levels; the quant ladder in §12 already shows the differences).
 

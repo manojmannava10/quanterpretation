@@ -190,11 +190,28 @@ class Settings(_Strict):
         )
 
 
+class NamedCheck(_Strict):
+    """One of several things to check in the same answer."""
+
+    name: Annotated[str, Field(min_length=1)]
+    category: str | None = None  # the skill this shows; the test's category if left out
+    check: CheckConfig
+
+    @field_validator("check")
+    @classmethod
+    def _no_judge(cls, v: Any) -> Any:
+        if isinstance(v, LlmJudgeCheck):
+            raise ValueError("llm_judge can't be one of several checks. Give it its own test")
+        return v
+
+
 class SuiteTest(_Strict):
     id: Annotated[str, Field(min_length=1)]
     category: str = "general"
     prompt: Annotated[str, Field(min_length=1)]
-    check: CheckConfig
+    # One of these two. With `checks`, every check counts as one point.
+    check: CheckConfig | None = None
+    checks: Annotated[list[NamedCheck], Field(min_length=1)] | None = None
 
     # Per-test overrides of `defaults`.
     temperature: Temperature | None = None
@@ -204,6 +221,18 @@ class SuiteTest(_Strict):
     repeats: PositiveInt | None = None
     timeout_s: PositiveFloat | None = None
     system: str | None = None
+
+    @model_validator(mode="after")
+    def _one_kind_of_check(self) -> SuiteTest:
+        if (self.check is None) == (self.checks is None):
+            raise ValueError("needs either `check` (one) or `checks` (a list), and not both")
+        names = [c.name for c in self.checks or []]
+        if dupes := sorted({n for n in names if names.count(n) > 1}):
+            raise ValueError(f"duplicate check name(s): {', '.join(dupes)}")
+        return self
+
+    def all_checks(self) -> list[CheckConfig]:
+        return [self.check] if self.check else [c.check for c in self.checks or []]
 
 
 class Suite(_Strict):
@@ -220,7 +249,7 @@ class Suite(_Strict):
         return self
 
     def judge_models(self) -> list[str]:
-        checks = [t.check for t in self.tests]
+        checks = [c for t in self.tests for c in t.all_checks()]
         return list(dict.fromkeys(c.judge_model for c in checks if isinstance(c, LlmJudgeCheck)))
 
     def settings_for(self, test: SuiteTest) -> Settings:
@@ -263,8 +292,11 @@ def _format_errors(path: Path, data: dict[str, Any], exc: ValidationError) -> st
             where = f"test '{test_id}' (tests[{idx}])" if test_id else f"tests[{idx}]"
             loc = loc[2:]
             # Pydantic puts the discriminator tag in the path (check.regex.pattern); drop it.
-            if len(loc) >= 2 and loc[0] == "check" and loc[1] in CHECK_TYPES:
-                del loc[1]
+            loc = [
+                part
+                for before, part in zip([None, *loc], loc, strict=False)
+                if not (before == "check" and part in CHECK_TYPES)
+            ]
         field = ".".join(str(p) for p in loc) or "(whole entry)"
         msg = err["msg"].removeprefix("Value error, ")
         lines.append(f"  - {where} -> {field}: {msg}")

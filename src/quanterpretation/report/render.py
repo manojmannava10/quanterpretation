@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import datetime
 from importlib.resources import files
 from typing import Any
@@ -13,7 +14,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 from markupsafe import Markup
 
 from quanterpretation.insights import describe_best, memory_gb, memory_steps, quant_ladders
-from quanterpretation.metrics import ModelSummary, summarise
+from quanterpretation.metrics import ModelSummary, check_verdicts, summarise
 from quanterpretation.store import ResultRow
 
 HEAT_STEPS = 6  # colour steps in the category heatmap, defined in the template's CSS
@@ -67,6 +68,7 @@ def build_context(
         "system_prompt": settings.get("defaults", {}).get("system"),
         "n_tests": len(tests),
         "n_results": len(rows),
+        "n_checks": sum(len(r.checks) for r in rows),
         "reused": sum(r.reused for r in rows),
         "missing_models": [m for m in settings.get("models", []) if m not in models],
         "summaries": summaries,
@@ -81,7 +83,7 @@ def build_context(
         "grid": [
             {
                 "test": test,
-                "category": _category(next(r for r in rows if r.test_id == test)),
+                "about": _about(next(r for r in rows if r.test_id == test)),
                 "judged": any(r.scorer == "llm_judge" for r in rows if r.test_id == test),
                 "cells": [_cell(answers.get((test, m), [])) for m in models],
             }
@@ -89,9 +91,12 @@ def build_context(
         ],
         "repeated": any(s.consistency is not None for s in summaries),
         "flaky": [
-            {"test": test, "model": s.model, "verdicts": [r.passed for r in answers[test, s.model]]}
+            {"test": label, "model": s.model, "verdicts": verdicts}
             for s in summaries
-            for test in s.flaky_tests
+            for label, verdicts in check_verdicts(
+                sorted((r for r in rows if r.model == s.model), key=lambda r: r.repeat)
+            ).items()
+            if label in s.flaky_tests
         ],
         "data": {
             "models": models,
@@ -144,15 +149,16 @@ def _settings(settings: dict[str, Any]) -> list[tuple[str, str]]:
     return [(label, f"{value:g}") for label, value in facts if value is not None]
 
 
-def _category(row: ResultRow) -> str:
-    return row.category or "general"
+def _about(row: ResultRow) -> str:
+    return f"{len(row.checks)} checks" if row.checks_json else row.category or "general"
 
 
 def _heatmap(rows: Sequence[ResultRow], models: list[str]) -> dict[str, Any]:
-    categories = list(dict.fromkeys(_category(r) for r in rows))
     verdicts: dict[tuple[str, str], list[bool]] = defaultdict(list)
     for r in rows:
-        verdicts[r.model, _category(r)].append(r.passed)
+        for c in r.checks:
+            verdicts[r.model, c.category or "general"].append(c.passed)
+    categories = list(dict.fromkeys(category for _, category in verdicts))
 
     def cell(model: str, category: str) -> dict[str, Any] | None:
         got = verdicts.get((model, category))
@@ -171,16 +177,17 @@ def _heatmap(rows: Sequence[ResultRow], models: list[str]) -> dict[str, Any]:
 def _cell(group: list[ResultRow]) -> dict[str, Any] | None:
     if not group:
         return None
-    passed = sum(r.passed for r in group)
+    verdicts = [c.passed for r in group for c in r.checks]
+    passed, total = sum(verdicts), len(verdicts)
     if all(r.error for r in group):
         status, icon, label = "error", "!", "error"
-    elif passed == len(group):
+    elif passed == total:
         status, icon, label = "pass", "✓", "passed"
     elif passed == 0:
         status, icon, label = "fail", "✗", "failed"
     else:
         status, icon, label = "mixed", "~", "mixed"
-    return {"status": status, "icon": icon, "label": label, "passed": passed, "total": len(group)}
+    return {"status": status, "icon": icon, "label": label, "passed": passed, "total": total}
 
 
 def _point(s: ModelSummary) -> dict[str, Any]:
@@ -202,6 +209,7 @@ def _answer(r: ResultRow) -> dict[str, Any]:
         "passed": r.passed,
         "scorer": r.scorer,
         "detail": r.detail,
+        "checks": [asdict(c) for c in r.checks] if r.checks_json else None,
         "output": r.output,
         "error": r.error,
         "total_s": r.total_s,

@@ -38,7 +38,7 @@ memory on your machine *and* compares quant levels. whichllm is the closest new 
 3. **"Leaderboards vs. your tasks."** Put the public ranking next to our result and point out
    where they disagree.
 4. **Ready-made starter suites by job. (Built: `init developer`, `support`, `office` and
-   `analyst`, next to the general starter suite.)** People get value before writing any YAML.
+   `analyst`, next to the general starter suite. Each covers the same 12 skills in 8 or 9 prompts.)** People get value before writing any YAML.
 5. **Import promptfoo tests.** People who already have promptfoo tests could switch with no
    rewriting.
 6. **Show when a difference is just noise.** We already run repeats, so we can mark results that

@@ -311,3 +311,52 @@ def test_broken_test_code_is_reported_at_load_time(write_suite):
     )
     assert "test 'fizz' (tests[0]) -> check.tests" in msg
     assert "isn't valid Python" in msg
+
+
+# --- several checks on one answer -------------------------------------------------------
+
+SEVERAL = """
+suite: s
+tests:
+  - id: case
+    category: support
+    prompt: hi
+    checks:
+      - {name: queue, category: sorting, check: {type: exact, expected: billing}}
+      - {name: %s, check: {type: %s}}
+"""
+
+
+def test_several_checks(write_suite):
+    (test,) = load_suite(write_suite(SEVERAL % ("total", "regex, pattern: '42'"))).tests
+    assert [(c.name, c.category, c.check.type) for c in test.checks] == [
+        ("queue", "sorting", "exact"),
+        ("total", None, "regex"),
+    ]
+    assert [c.type for c in test.all_checks()] == ["exact", "regex"]
+
+
+@pytest.mark.parametrize(
+    ("name", "check", "message"),
+    [
+        ("queue", "exact, expected: x", "duplicate check name(s): queue"),
+        ("total", "regex", "checks.1.check.pattern"),
+        ("total", "llm_judge, judge_model: m, rubric: x", "its own test"),
+    ],
+)
+def test_mistakes_in_several_checks(write_suite, name, check, message):
+    msg = _error(write_suite, SEVERAL % (name, check))
+    assert "test 'case'" in msg
+    assert message in msg
+
+
+@pytest.mark.parametrize(
+    "checks",
+    [
+        "",
+        "check: {type: exact, expected: a}, checks: [{name: b, check: {type: exact, expected: b}}]",
+    ],
+)
+def test_needs_check_or_checks_but_not_both(write_suite, checks):
+    msg = _error(write_suite, f"suite: s\ntests:\n  - {{id: a, prompt: hi, {checks}}}\n")
+    assert "either `check` (one) or `checks` (a list)" in msg

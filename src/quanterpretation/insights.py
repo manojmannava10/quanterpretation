@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from quanterpretation.metrics import ModelSummary
+from quanterpretation.metrics import ModelSummary, check_verdicts
 from quanterpretation.store import ResultRow
 
 # The quant level at the end of a model name, e.g. "-q4_K_M", ":IQ3_XS" or "-fp16".
@@ -85,8 +85,8 @@ class Rung:
 
     label: str
     summary: ModelSummary
-    solved: int  # tests that passed on more than half of their repeats
-    tests: int
+    solved: int  # checks that passed on more than half of their repeats
+    checks: int
     lost: tuple[str, ...]  # solved by the largest level but not by this one
     gained: tuple[str, ...]  # the other way round
     verdict: str | None  # None for the largest level itself
@@ -108,7 +108,7 @@ def quant_ladders(
         if _bits(s.quant) and s.median_latency_s is not None:
             families[_base_name(s.model), s.param_size].append(s)
 
-    solved = solved_tests(rows)
+    solved = solved_checks(rows)
     return [
         _ladder(name, group, solved)
         for (name, _), group in families.items()
@@ -126,14 +126,14 @@ def _bits(quant: str | None) -> int | None:
     return int(digits.group()) if digits else None
 
 
-def solved_tests(rows: Sequence[ResultRow]) -> dict[str, dict[str, bool]]:
-    """model -> test -> whether more than half of its repeats passed."""
-    verdicts: dict[str, dict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
+def solved_checks(rows: Sequence[ResultRow]) -> dict[str, dict[str, bool]]:
+    """model -> check -> whether it passed on more than half of its repeats."""
+    by_model: dict[str, list[ResultRow]] = defaultdict(list)
     for r in rows:
-        verdicts[r.model][r.test_id].append(r.passed)
+        by_model[r.model].append(r)
     return {
-        model: {test: sum(v) * 2 > len(v) for test, v in tests.items()}
-        for model, tests in verdicts.items()
+        model: {label: sum(v) * 2 > len(v) for label, v in check_verdicts(group).items()}
+        for model, group in by_model.items()
     }
 
 
@@ -144,15 +144,15 @@ def _ladder(
     quants = [s.quant for s in group]
     # Two names can share a quant level (qwen3:8b is also q4_K_M), so fall back to full names.
     labels = [str(s.quant) if quants.count(s.quant) == 1 else s.model for s in group]
-    top, top_tests = group[-1], solved[group[-1].model]
+    top, top_checks = group[-1], solved[group[-1].model]
     rungs = []
     for label, s in zip(labels, group, strict=True):
-        tests = solved[s.model]
-        shared = [t for t in tests if t in top_tests]  # a stopped run may have missed some
-        lost = tuple(t for t in shared if top_tests[t] and not tests[t])
-        gained = tuple(t for t in shared if tests[t] and not top_tests[t])
+        checks = solved[s.model]
+        shared = [c for c in checks if c in top_checks]  # a stopped run may have missed some
+        lost = tuple(c for c in shared if top_checks[c] and not checks[c])
+        gained = tuple(c for c in shared if checks[c] and not top_checks[c])
         verdict = None if s is top else _verdict(label, s, labels[-1], top, lost, gained)
-        rungs.append(Rung(label, s, sum(tests.values()), len(tests), lost, gained, verdict))
+        rungs.append(Rung(label, s, sum(checks.values()), len(checks), lost, gained, verdict))
     return QuantLadder(name, tuple(rungs))
 
 
@@ -176,13 +176,13 @@ def _verdict(
         f"takes {s.median_latency_s:.2f} s per answer instead of {top.median_latency_s:.2f} s"
     )
     if lost:
-        parts.append(f"fails {_tests(lost)} that {top_label} solves")
+        parts.append(f"fails {_checks(lost)} that {top_label} passes")
     if gained:
-        parts.append(f"solves {_tests(gained)} that {top_label} fails")
+        parts.append(f"passes {_checks(gained)} that {top_label} fails")
     if not lost and not gained:
-        parts.append("solves exactly the same tests")
+        parts.append("passes exactly the same checks")
     return f"Compared with {top_label}, {label} {', '.join(parts[:-1])} and {parts[-1]}."
 
 
-def _tests(ids: tuple[str, ...]) -> str:
-    return f"{len(ids)} test{'' if len(ids) == 1 else 's'}"
+def _checks(labels: tuple[str, ...]) -> str:
+    return f"{len(labels)} check{'' if len(labels) == 1 else 's'}"

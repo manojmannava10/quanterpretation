@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+from dataclasses import asdict
+
 import pytest
 
 from quanterpretation.metrics import Point, correct_per_minute, pareto_frontier, summarise
-from quanterpretation.store import ResultRow
+from quanterpretation.store import CheckResult, ResultRow
 
 
 def row(model="m", test_id="t", repeat=1, passed=True, total_s=1.0, **kwargs) -> ResultRow:
@@ -23,6 +26,10 @@ def row(model="m", test_id="t", repeat=1, passed=True, total_s=1.0, **kwargs) ->
         "memory_bytes": 100,
         "error": None,
     }
+    if checks := kwargs.pop("checks", None):  # e.g. {"total": ("math", False)}
+        results = [CheckResult(n, c, "regex", ok, "why") for n, (c, ok) in checks.items()]
+        kwargs["checks_json"] = json.dumps([asdict(r) for r in results])
+        passed = all(r.passed for r in results)
     return ResultRow(
         model=model,
         test_id=test_id,
@@ -127,3 +134,29 @@ def test_frontier_flag_ignores_models_that_got_nothing_right_or_only_errored():
         row("slower", total_s=3.0),
     ]
     assert [s.model for s in summarise(rows) if s.on_frontier] == ["good"]
+
+
+# --- tests with several checks ----------------------------------------------------------
+
+
+def test_every_check_counts_as_one_point():
+    several = row(
+        test_id="case",
+        category="support",
+        checks={"queue": ("sorting", True), "total": ("math", False), "tax": ("math", True)},
+    )
+    (s,) = summarise([several, row(test_id="other", category="math")])
+    assert (s.answers, s.passed, s.total) == (2, 3, 4)
+    assert s.pass_rate == 0.75
+    assert s.category_pass_rates == {"sorting": 1.0, "math": pytest.approx(2 / 3)}
+    assert s.correct_per_min == pytest.approx(0.75 * 60)
+
+
+def test_flaky_names_the_check_that_changed():
+    rows = [
+        row(test_id="case", repeat=i, checks={"queue": ("x", True), "total": ("x", i == 1)})
+        for i in (1, 2)
+    ]
+    (s,) = summarise(rows)
+    assert s.flaky_tests == ("case: total",)
+    assert s.consistency == 0.5

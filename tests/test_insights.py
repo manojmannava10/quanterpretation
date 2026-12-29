@@ -91,13 +91,13 @@ def test_ladder_compares_each_quant_with_the_largest():
     (ladder,) = ladders(rows)
     assert ladder.name == "m:8b"
     q4, q5, q8 = ladder.rungs
-    assert (q4.label, q4.solved, q4.tests) == ("Q4_K_M", 2, 4)
+    assert (q4.label, q4.solved, q4.checks) == ("Q4_K_M", 2, 4)
     assert (q4.lost, q4.gained) == (("t1", "t2"), ("t3",))
     assert q4.verdict == (
         "Compared with Q8_0, Q4_K_M uses 3.0 GB less memory, takes 1.00 s per answer instead of "
-        "3.00 s, fails 2 tests that Q8_0 solves and solves 1 test that Q8_0 fails."
+        "3.00 s, fails 2 checks that Q8_0 passes and passes 1 check that Q8_0 fails."
     )
-    assert q5.verdict.endswith("and solves exactly the same tests.")
+    assert q5.verdict.endswith("and passes exactly the same checks.")
     assert q8.verdict is None
 
 
@@ -152,3 +152,13 @@ def test_two_names_for_one_quant_use_full_names():
     )
     (ladder,) = ladders(rows)
     assert [r.label for r in ladder.rungs] == ["a:8b", "a:8b-q4_K_M", "Q8_0"]
+
+
+def test_ladder_names_the_check_a_smaller_quant_loses():
+    def case(model, quant, ok):
+        return row(model, "case", quant=quant, checks={"queue": ("x", True), "total": ("x", ok)})
+
+    (ladder,) = ladders([case("m-q8_0", "Q8_0", True), case("m-q4_0", "Q4_0", False)])
+    small, big = ladder.rungs
+    assert small.lost == ("case: total",)
+    assert (small.solved, big.solved, big.checks) == (1, 2, 2)

@@ -150,7 +150,7 @@ def test_quant_section_with_and_without_a_ladder():
         row("m-q4_0", "sums", passed=False, quant="Q4_0"),
         row("m-q8_0", "sums", quant="Q8_0"),
     ]
-    assert "fails 1 test that Q8_0 solves" in page(rows)
+    assert "fails 1 check that Q8_0 passes" in page(rows)
     assert "Nothing to compare in this run" in page([row()])
 
 
@@ -159,3 +159,25 @@ def test_judged_results_are_marked():
     assert "Another model judged 1 of the 2 answers" in html
     assert html.count("judged by a model") == 1
     assert "judged" not in page([row()])
+
+
+def test_several_checks_on_one_answer():
+    checks = {"queue": ("sorting", True), "total": ("math", False)}
+    rows = [row(test_id="case", checks=checks), row(test_id="plain", category="math")]
+    ctx = build_context(RUN, rows)
+    assert ctx["heatmap"]["categories"] == ["sorting", "math"]
+    assert [(c["passed"], c["total"]) for c in ctx["heatmap"]["rows"][0]["cells"]] == [
+        (1, 1),
+        (1, 2),
+    ]
+    case, plain = ctx["grid"]
+    assert (case["about"], case["cells"][0]["status"]) == ("2 checks", "mixed")
+    assert (case["cells"][0]["passed"], case["cells"][0]["total"]) == (1, 2)
+    assert plain["about"] == "math"
+    answer = ctx["data"]["answers"][0][0][0]
+    assert [(c["name"], c["passed"]) for c in answer["checks"]] == [
+        ("queue", True),
+        ("total", False),
+    ]
+    assert "2 answers · 3 checks" in page(rows)
+    assert "checks</p>" not in page([row()])

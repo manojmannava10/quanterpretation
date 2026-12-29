@@ -30,13 +30,14 @@ from quanterpretation.backends.base import (
     find_model,
 )
 from quanterpretation.config import LlmJudgeCheck, Settings, Suite, SuiteTest
-from quanterpretation.scorers import ScoreResult, score_output
+from quanterpretation.scorers import ScoreResult, score_checks, score_output
 from quanterpretation.scorers.llm_judge import NOT_JUDGED, SCHEMA, judge, verdict_key
-from quanterpretation.store import ResultRow, Store
+from quanterpretation.store import CheckResult, ResultRow, Store
 
 WARMUP_PROMPT = "Reply with the single word: ready"
 WARMUP_MAX_TOKENS = 8
 JUDGE_MAX_TOKENS = 1024
+MULTIPLE = "multiple"  # the scorer name of a test with several checks
 JUDGE_EXTRA_CTX = 2048  # room for the rubric and verdict on top of the test's own context
 
 
@@ -49,6 +50,7 @@ class ProgressEvent:
     passed: bool | None = None  # None for a result that still has to be judged
     message: str | None = None
     reused: bool = False
+    checks: tuple[int, int] | None = None  # (passed, total) for a test with several checks
 
 
 Listener = Callable[[ProgressEvent], None]
@@ -116,9 +118,10 @@ def run_suite(
         if waiting:
             to_judge.append(_Unjudged(result_id, row, job))
         passed = None if waiting else row.passed
+        several = (sum(c.passed for c in row.checks), len(row.checks)) if row.checks_json else None
         emit(
             ProgressEvent(
-                "result", row.model, row.test_id, row.repeat, passed, row.error, row.reused
+                "result", row.model, row.test_id, row.repeat, passed, row.error, row.reused, several
             )
         )
 
@@ -248,7 +251,7 @@ def _run_one(
         passed=False,
         score=0.0,
         detail="generation failed",
-        scorer=job.test.check.type,
+        scorer="",
         output=None,
         prompt_tokens=None,
         output_tokens=None,
@@ -261,6 +264,7 @@ def _run_one(
         settings_hash=job.settings_hash,
     )
     if gen is None:
+        _mark_failed(row, job.test)
         return row
     row.output = gen.text
     row.prompt_tokens = gen.prompt_tokens
@@ -281,10 +285,38 @@ def _reuse(earlier: ResultRow, run_id: str, job: _Job) -> ResultRow:
     return row
 
 
+def _mark_failed(row: ResultRow, test: SuiteTest) -> None:
+    """No answer came back, so every check counts as failed."""
+    row.scorer = test.check.type if test.check else MULTIPLE
+    if test.checks:
+        _set_checks(
+            row,
+            [
+                CheckResult(c.name, c.category or test.category, c.check.type, False, row.detail)
+                for c in test.checks
+            ],
+        )
+
+
+def _set_checks(row: ResultRow, results: list[CheckResult]) -> None:
+    row.checks_json = json.dumps([dataclasses.asdict(c) for c in results])
+
+
 def _score(row: ResultRow, job: _Job) -> None:
     check = job.test.check
+    row.verdict_key = row.checks_json = None
+    if job.test.checks:
+        row.scorer = MULTIPLE
+        results = score_checks(row.output or "", job.test.checks, job.test.category)
+        _set_checks(row, results)
+        failed = [str(c.name) for c in results if not c.passed]
+        passed = len(results) - len(failed)
+        detail = f"{passed} of {len(results)} checks passed"
+        if failed:
+            detail += f". Failed: {', '.join(failed)}"
+        _set_verdict(row, job, ScoreResult(not failed, passed / len(results), detail))
+        return
     row.scorer = check.type
-    row.verdict_key = None
     if not isinstance(check, LlmJudgeCheck):
         _set_verdict(row, job, score_output(row.output or "", check))
     elif not (row.output or "").strip():

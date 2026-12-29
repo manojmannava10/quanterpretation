@@ -15,7 +15,8 @@ class ModelSummary:
     model: str
     quant: str | None
     param_size: str | None
-    total: int
+    answers: int
+    total: int  # checks, which is the same as answers unless a test has several
     passed: int
     errors: int
     reused: int
@@ -26,7 +27,7 @@ class ModelSummary:
     median_load_s: float | None  # measured during warm-ups
     memory_bytes: int | None
     correct_per_min: float | None
-    consistency: float | None  # share of repeated tests whose verdict never changed
+    consistency: float | None  # share of repeated checks whose verdict never changed
     flaky_tests: tuple[str, ...]
     category_pass_rates: dict[str, float]
     on_frontier: bool
@@ -66,7 +67,7 @@ def correct_per_minute(rows: Sequence[ResultRow]) -> float | None:
     times = [r.total_s for r in rows if r.total_s is not None]
     if not times or mean(times) <= 0:
         return None
-    return sum(r.passed for r in rows) / len(rows) * 60 / mean(times)
+    return _pass_rate(rows) * 60 / mean(times)
 
 
 def summarise(rows: Sequence[ResultRow]) -> list[ModelSummary]:
@@ -90,15 +91,17 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
     ok = [r for r in rows if r.error is None]
     times = [r.total_s for r in ok if r.total_s is not None]
     consistency, flaky = _consistency(rows)
-    categories: dict[str, list[ResultRow]] = defaultdict(list)
-    for r in rows:
-        categories[r.category].append(r)
+    checks = [c for r in rows for c in r.checks]
+    categories: dict[str, list[bool]] = defaultdict(list)
+    for c in checks:
+        categories[c.category].append(c.passed)
     return ModelSummary(
         model=model,
         quant=rows[0].quant,
         param_size=rows[0].param_size,
-        total=len(rows),
-        passed=sum(r.passed for r in rows),
+        answers=len(rows),
+        total=len(checks),
+        passed=sum(c.passed for c in checks),
         errors=len(rows) - len(ok),
         reused=sum(r.reused for r in rows),
         median_tokens_per_s=_median([r.tokens_per_s for r in ok if r.tokens_per_s]),
@@ -110,16 +113,14 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
         correct_per_min=correct_per_minute(rows),
         consistency=consistency,
         flaky_tests=flaky,
-        category_pass_rates={c: _pass_rate(group) for c, group in categories.items()},
+        category_pass_rates={c: mean(passed) for c, passed in categories.items()},
         on_frontier=on_frontier,
     )
 
 
 def _consistency(rows: list[ResultRow]) -> tuple[float | None, tuple[str, ...]]:
-    """(share of tests with a stable verdict, the flaky ones). None if nothing was repeated."""
-    verdicts: dict[str, list[bool]] = defaultdict(list)
-    for r in rows:
-        verdicts[r.test_id].append(r.passed)
+    """(share of checks with a stable verdict, the flaky ones). None if nothing was repeated."""
+    verdicts = check_verdicts(rows)
     repeated = {test_id: v for test_id, v in verdicts.items() if len(v) > 1}
     if not repeated:
         return None, ()
@@ -127,8 +128,17 @@ def _consistency(rows: list[ResultRow]) -> tuple[float | None, tuple[str, ...]]:
     return 1 - len(flaky) / len(repeated), flaky
 
 
+def check_verdicts(rows: Sequence[ResultRow]) -> dict[str, list[bool]]:
+    """Check label -> its verdict on each repeat. For the rows of one model."""
+    verdicts: dict[str, list[bool]] = defaultdict(list)
+    for r in rows:
+        for c in r.checks:
+            verdicts[r.label(c)].append(c.passed)
+    return dict(verdicts)
+
+
 def _pass_rate(rows: Sequence[ResultRow]) -> float:
-    return sum(r.passed for r in rows) / len(rows)
+    return mean(c.passed for r in rows for c in r.checks)
 
 
 def _median_latency(rows: Sequence[ResultRow]) -> float | None:

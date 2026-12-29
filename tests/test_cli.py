@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+import json
+import re
 
 import httpx
 import pytest
@@ -341,3 +343,58 @@ def test_llamacpp_context_too_small_is_caught_early(respx_mock, write_suite, tmp
     )
     assert result.exit_code == 1
     assert "-c 2048" in result.output
+
+
+# --- several checks on one answer -----------------------------------------------------
+
+SEVERAL_SUITE = """
+suite: s
+defaults: {repeats: 1}
+tests:
+  - id: case
+    prompt: A
+    checks:
+      - {name: queue, category: sorting, check: {type: regex, pattern: billing}}
+      - {name: total, category: math, check: {type: regex, pattern: '%s'}}
+"""
+
+
+def test_several_checks_are_scored_and_rescored(fake_ollama, write_suite, tmp_path):
+    fake_ollama.answer = lambda model, prompt: "billing, 41"
+    db = tmp_path / "r.db"
+
+    def run(expected):
+        path = str(write_suite(SEVERAL_SUITE % expected))
+        result = runner.invoke(app, ["run", path, "--models", "tiny:q4", "--db", str(db)])
+        assert result.exit_code == 0, result.output
+        with Store(db) as store:
+            (saved,) = store.results(store.latest_run_id())
+        return result.output, saved
+
+    output, saved = run("42")
+    assert "1 tests with 2 checks x 1 model(s) = 1 answers" in output
+    assert "50%" in output
+    assert re.search(r"sorting +100%", output) and re.search(r"math +0%", output)
+    assert (saved.passed, saved.score, saved.scorer) == (False, 0.5, "multiple")
+    assert saved.detail == "1 of 2 checks passed. Failed: total"
+
+    # Fixing a check takes effect without asking the model again.
+    _, saved = run("41")
+    assert (saved.passed, saved.reused, saved.detail) == (True, True, "2 of 2 checks passed")
+
+
+def test_no_answer_fails_every_check(fake_ollama, write_suite, tmp_path, respx_mock):
+    chat = fake_ollama._chat
+
+    def broken(request):
+        body = json.loads(request.content)
+        return httpx.Response(500) if body["messages"][-1]["content"] == "A" else chat(request)
+
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(side_effect=broken)
+    db = tmp_path / "r.db"
+    path = str(write_suite(SEVERAL_SUITE % "42"))
+    result = runner.invoke(app, ["run", path, "--models", "tiny:q4", "--db", str(db)])
+    assert "1 of 1 generations failed" in result.output
+    with Store(db) as store:
+        (saved,) = store.results(store.latest_run_id())
+    assert [(c.name, c.passed) for c in saved.checks] == [("queue", False), ("total", False)]
