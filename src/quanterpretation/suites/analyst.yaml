@@ -24,10 +24,10 @@ defaults:
 tests:
   - id: clean-rows
     prompt: |
-      Turn these sales into JSON. Use the city names as keys, written with one capital letter, like
-      "Oslo". Each value is {"amount": number, "date": "YYYY-MM-DD"}. In the data, amounts use a dot
-      for thousands and a comma for decimals, and dates are day/month/year. If something is missing,
-      use null. Leave out the total. Reply with only the JSON. No code block and no other text.
+      Turn these sales into JSON with exactly the keys "Berlin", "Paris" and "Rome". Each value is
+      {"amount": number, "date": "YYYY-MM-DD"}. In the data, amounts use a dot for thousands and a
+      comma for decimals, and dates are day/month/year. If something is missing, use null. Reply with
+      only the JSON. No code block and no other text.
 
       Berlin ; € 1.200,50 ; 3/4/2026
       paris ; € 980 ;
@@ -279,7 +279,7 @@ tests:
         check:
           type: regex
           flags: [i]
-          pattern: '\A\s*[^\n]*\w[^\n]*\n\s*(?=[^\n]*\b(desk|paint|wobbl))[^\n]+\s*\Z'
+          pattern: '\A[\s*]*(Theme:)?[ *<]*\w+[ *.>]*\n\s*(?=[^\n]*\b(desk|paint|wobbl))'
       - name: theme
         category: classification
         check: {type: regex, flags: [i, m], pattern: '\A[\s*]*(Theme:)?[ *<]*quality[ *.>]*$'}

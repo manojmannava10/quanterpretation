@@ -114,18 +114,18 @@ tests:
 
   - id: trip-expenses
     prompt: |
-      What can this person claim? The rules: hotels are paid in full, food is paid up to $30 a day,
-      alcohol is never paid, and taxis are only paid with a receipt.
+      An employee paid for a work trip with their own money. How much do we pay back? We pay back
+      hotels in full, food up to $30 a day, no alcohol, and taxis only with a receipt.
 
       Monday: hotel $120, lunch $14, dinner $30 (of which $8 was wine), taxi $18 with a receipt.
       Tuesday: lunch $12, taxi $15, receipt lost.
-      They already got $100 before the trip.
+      We already gave them $100 before the trip.
 
       Think it through briefly. Then finish with 4 lines:
-      Food on Monday: <dollars we pay>
-      Taxis: <dollars we pay>
-      Whole trip: <dollars we pay>
-      Still to pay: <dollars, after the $100>
+      Food on Monday: <dollars we pay back>
+      Taxis: <dollars we pay back>
+      Whole trip: <dollars we pay back>
+      Still to pay: <dollars we pay back, minus the $100>
     checks:
       - name: food-limit
         category: math
@@ -273,7 +273,7 @@ tests:
         check:
           type: regex
           flags: [i]
-          pattern: '\A\s*[^\n]*\w[^\n]*\n\s*(?=[^\n]*\b(aug|mia|ben))[^\n]+\s*\Z'
+          pattern: '\A[\s*]*(Label:)?[ *<]*\w+[ *.>]*\n\s*(?=[^\n]*\b(aug|mia|ben))'
       - name: label
         category: classification
         check: {type: regex, flags: [i, m], pattern: '\A[\s*]*(Label:)?[ *<]*holiday[ *.>]*$'}

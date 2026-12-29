@@ -66,7 +66,8 @@ short run: about 15 to 30 seconds per 3B model on an M2 Pro.
 
 `init` copies a YAML file into your folder for you to run and edit, and never replaces one you've
 already edited. Some checks are easy and some are hard, so weak and strong models get different
-scores. For scale, a 3B model passes about 55% to 75% of the checks in the job suites.
+scores. For scale, across the four suites Llama 3.2 3B passed 66% (q4) and
+70% (q8) of the checks, Llama 3.1 8B 74%, and Gemma 3 12B 84%.
 
 They show how models do on our questions, not on your work. With 2 to 7 checks per skill, a
 skill's score is a hint, not proof. For an answer you can rely on, swap in prompts you really use.

@@ -241,7 +241,7 @@ tests:
     checks:
       - name: says-what-changed
         category: writing
-        check: {type: regex, flags: [i], pattern: '\A(?=[^\n]*fix)(?=[^\n]*discount)(?=[\s\S]*(reload|refresh))'}
+        check: {type: regex, flags: [i], pattern: '\A(?=[^\n]*fix)(?=[\s\S]*discount)(?=[\s\S]*(reload|refresh))'}
       - name: no-customer-name
         category: writing
         check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*discount)(?![\s\S]*brightwater)'}
@@ -271,7 +271,7 @@ tests:
         check:
           type: regex
           flags: [i]
-          pattern: '\A\s*[^\n]*\w[^\n]*\n\s*(?=[^\n]*\bsearch)[^\n]+\s*\Z'
+          pattern: '\A[\s*]*(Label:)?[ *<]*\w+[ *.>]*\n\s*(?=[^\n]*\bsearch)'
       - name: label
         category: classification
         check: {type: regex, flags: [i, m], pattern: '\A[\s*]*(Label:)?[ *<]*bug[ *.>]*$'}
@@ -308,7 +308,7 @@ tests:
           pattern: '\A(?=[\s\S]*^[\s*]*Broken since:[ *]*Tuesday\b)(?=[\s\S]*^[\s*]*Works in:[ *]*(Google )?Chrome\b)'
       - name: button
         category: languages
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*Broken button:[ *"]*(save|saves|saving)[ *".]*$'}
+        check: {type: regex, flags: [i, m], pattern: '^[\s*]*Broken button:[ *"]*(the )?"?(save|saves|saving)"?( button)?[ *".]*$'}
       - name: reply-in-french
         category: languages
         check:

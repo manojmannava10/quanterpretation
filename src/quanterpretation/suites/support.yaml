@@ -154,22 +154,31 @@ tests:
         check:
           type: regex
           flags: [i, m]
-          pattern: '\A(?=[\s\S]*^[\s*]*A[:.)][ *]*refund[ *.]*$)(?=[\s\S]*^[\s*]*E[:.)][ *]*refund[ *.]*$)'
+          pattern: '\A(?=[\s\S]*^[\s*]*A[:.)]([^\n]*:)?[ *]*refund[ *.]*$(?![\s\S]*^[\s*]*A[:.)]))(?=[\s\S]*^[\s*]*E[:.)]([^\n]*:)?[ *]*refund[ *.]*$(?![\s\S]*^[\s*]*E[:.)]))'
       - name: sale-item
         category: reasoning
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*B[:.)][ *]*store credit[ *.]*$'}
+        check:
+          type: regex
+          flags: [i, m]
+          pattern: '^[\s*]*B[:.)]([^\n]*:)?[ *]*store credit[ *.]*$(?![\s\S]*^[\s*]*B[:.)])'
       - name: too-late
         category: reasoning
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*C[:.)][ *]*nothing[ *.]*$'}
+        check:
+          type: regex
+          flags: [i, m]
+          pattern: '^[\s*]*C[:.)]([^\n]*:)?[ *]*nothing[ *.]*$(?![\s\S]*^[\s*]*C[:.)])'
       - name: stopped-working
         category: reasoning
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*D[:.)][ *]*repair[ *.]*$'}
+        check:
+          type: regex
+          flags: [i, m]
+          pattern: '^[\s*]*D[:.)]([^\n]*:)?[ *]*repair[ *.]*$(?![\s\S]*^[\s*]*D[:.)])'
       - name: total-refund
         category: math
         check:
           type: regex
           flags: [i]
-          pattern: 'Total refund:[ *$]*148(\.00)?( dollars)?[ *.]*\s*\Z'
+          pattern: 'Total refund:([^\n]*=)?[ *$]*148(\.00)?( dollars)?[ *.]*\s*\Z'
 
   - id: help-page
     prompt: |
@@ -284,7 +293,7 @@ tests:
         check:
           type: regex
           flags: [i]
-          pattern: '\A\s*[^\n]*\w[^\n]*\n\s*(?=[^\n]*\bapp)[^\n]+\s*\Z'
+          pattern: '\A[\s*]*(Queue:)?[ *<]*\w+[ *.>]*\n\s*(?=[^\n]*\bapp)'
       - name: queue
         category: classification
         check: {type: regex, flags: [i, m], pattern: '\A[\s*]*(Queue:)?[ *<]*technical[ *.>]*$'}

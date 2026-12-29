@@ -115,7 +115,9 @@ ANSWERS = {
     "commit-message": (
         [COMMIT, COMMIT.replace("reload", "refresh")],
         {
-            "says-what-changed": [COMMIT.replace("discount codes", "codes", 1)],
+            "says-what-changed": [
+                COMMIT.replace("discount codes", "codes").replace("Discount codes", "Codes")
+            ],
             "no-customer-name": [COMMIT + " (reported by Brightwater)"],
             "first-line": [
                 COMMIT.replace("keep", "Keep"),
@@ -143,6 +145,7 @@ ANSWERS = {
     "french-bug-report": (
         [
             FRENCH,
+            FRENCH.replace("save", "Save button"),
             FRENCH.replace(
                 "Nous allons corriger le problème", "Ce sera corrigé, je vous le promets,"
             ),
