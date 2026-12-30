@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
@@ -216,6 +217,13 @@ def test_background_process_holding_the_pipe_does_not_hang_the_run():
     start = time.monotonic()
     score_output(code, pytests("assert True", timeout_s=1))
     assert time.monotonic() - start < 10
+
+
+def test_errors_do_not_give_away_the_home_folder():
+    code = "import pathlib\nraise ValueError(pathlib.Path.home() / 'notes.txt')"
+    detail = score_output(code, pytests("pass")).detail
+    assert "notes.txt" in detail and "~" in detail
+    assert str(Path.home()) not in detail
 
 
 def test_model_code_cannot_see_our_environment_variables(monkeypatch):

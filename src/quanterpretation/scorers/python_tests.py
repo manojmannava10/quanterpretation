@@ -53,8 +53,16 @@ class PythonTestsScorer:
             return ScoreResult(True, 1.0, "all asserts passed")
         if exit_code == 0:
             return ScoreResult(False, 0.0, "the code exited before the tests finished")
-        message = stderr.replace(f"{folder}{os.sep}", "").strip()
+        message = _hide_home(stderr.replace(f"{folder}{os.sep}", "")).strip()
         return ScoreResult(False, 0.0, message[-_MAX_DETAIL:] or f"exit code {exit_code}")
+
+
+def _hide_home(text: str) -> str:
+    """Tracebacks can name files in the home folder, and with them the user. Reports get shared."""
+    home = str(Path.home())
+    for path in (home, home.replace("\\", "\\\\")):  # Windows paths are escaped in some messages
+        text = text.replace(path, "~")
+    return text
 
 
 def _run(folder: Path, timeout_s: float) -> tuple[int | None, str]:

@@ -294,7 +294,7 @@ def run(
     if len(suite.tests) < n_checks and len(summaries) <= MAX_SKILL_COLUMNS:
         console.print(_skills_table(summaries))
     if len(summaries) > 1:
-        console.print(f"[bold]Best model:[/] {escape(describe_best(summaries))}\n")
+        console.print(f"[bold]Best model:[/] {escape(describe_best(summaries))}\n", highlight=False)
     for s in summaries:
         if s.errors:
             first = next(r.error for r in rows if r.model == s.model and r.error)
@@ -370,7 +370,8 @@ def report(
         )
     console.print(f"Saved report for run [bold]{chosen}[/] to [bold]{escape(str(out))}[/]")
     limit = f"Within {max_memory:g} GB" if max_memory is not None else "Best model"
-    console.print(f"[bold]{limit}:[/] {escape(describe_best(summarise(rows), max_memory))}")
+    best = escape(describe_best(summarise(rows), max_memory))
+    console.print(f"[bold]{limit}:[/] {best}", highlight=False)
     if open_browser and not webbrowser.open(out.resolve().as_uri()):
         console.print("[yellow]Couldn't open a browser.[/] Open the file yourself.")
 
