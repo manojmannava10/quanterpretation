@@ -1,0 +1,10 @@
+suite: judge-mini
+defaults: {temperature: 0, seed: 42, max_tokens: 128, num_ctx: 4096, repeats: 1, timeout_s: 180}
+tests:
+  - id: polite-no
+    category: writing
+    prompt: "Write one polite sentence turning down a meeting invitation."
+    check:
+      type: llm_judge
+      judge_model: JUDGE_MODEL
+      rubric: Pass if the reply politely says no.

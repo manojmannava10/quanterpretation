@@ -1,0 +1,28 @@
+suite: unicode-ü
+defaults:
+  temperature: 0
+  seed: 42
+  max_tokens: 64
+  num_ctx: 4096
+  repeats: 1
+  timeout_s: 180
+tests:
+  - id: café
+    category: übersetzung
+    prompt: "Reply with exactly this word and nothing else: café"
+    check: {type: regex, pattern: "café"}
+  - id: tokyo
+    category: 日本語
+    prompt: "What is 東京 in English? One word."
+    check: {type: regex, pattern: "(?i)tokyo"}
+  - id: emoji
+    category: emoji
+    prompt: "Reply with only this emoji and nothing else: 🙂"
+    check: {type: exact, expected: "🙂", normalize: true}
+  - id: code-ünicode
+    category: code
+    prompt: "Write a Python function shout(s) that returns s.upper() + '!'. Only the code."
+    check:
+      type: python_tests
+      tests: |
+        assert shout("grüß") == "GRÜSS!", "ünïcode assert message"

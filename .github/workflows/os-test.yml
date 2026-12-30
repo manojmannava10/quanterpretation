@@ -1,0 +1,47 @@
+# Exploratory end-to-end checks on Linux, Windows and macOS against real Ollama and llama.cpp.
+# Not part of normal CI: run it by hand from the Actions tab, or by pushing to os-testing.
+name: OS test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [os-testing]
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.15"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - name: Unit tests
+        run: uv run pytest -q
+        continue-on-error: true
+      - name: Install the built package the way users do
+        run: |
+          uv build
+          uv tool install --python ${{ matrix.python }} dist/*.whl
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - name: End-to-end checks
+        run: .github/os-test/run.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: os-test-${{ matrix.os }}-py${{ matrix.python }}
+          path: out/
