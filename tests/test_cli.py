@@ -429,3 +429,13 @@ def test_no_answer_fails_every_check(fake_ollama, write_suite, tmp_path, respx_m
     with Store(db) as store:
         (saved,) = store.results(store.latest_run_id())
     assert [(c.name, c.passed) for c in saved.checks] == [("queue", False), ("total", False)]
+
+
+def test_output_in_a_non_utf8_code_page_does_not_crash() -> None:
+    # Windows on Python 3.14 and older writes piped output in cp1252, which has no ★.
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="cp1252")
+    cli.use_utf8_output(stream)
+    stream.write("★ A → B")
+    stream.flush()
+    assert raw.getvalue().decode("utf-8") == "★ A → B"

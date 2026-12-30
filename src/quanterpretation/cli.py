@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import webbrowser
 from datetime import datetime
 from enum import StrEnum
@@ -42,6 +43,23 @@ app = typer.Typer(
 )
 console = Console()
 err_console = Console(stderr=True)
+
+
+def use_utf8_output(*streams: Any) -> None:
+    """Print in UTF-8, so the ★ and → in tables can't crash a run.
+
+    Windows on Python 3.14 and older writes piped or redirected output in the local code page
+    (often cp1252), which has neither character.
+    """
+    for stream in streams:
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        if encoding != "utf8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+@app.callback()
+def _start() -> None:
+    use_utf8_output(sys.stdout, sys.stderr)
 
 
 class BackendName(StrEnum):
