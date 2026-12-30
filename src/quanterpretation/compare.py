@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from quanterpretation.insights import solved_checks
 from quanterpretation.metrics import ModelSummary, summarise
 from quanterpretation.store import ResultRow
 
@@ -41,11 +40,12 @@ def compare_runs(before: Sequence[ResultRow], after: Sequence[ResultRow]) -> Com
             continue
         rows_a = [r for r in rows_a if r.test_id in shared]
         rows_b = [r for r in rows_b if r.test_id in shared]
-        was, now = solved_checks(rows_a)[model], solved_checks(rows_b)[model]
+        old, new = summarise(rows_a)[0], summarise(rows_b)[0]
+        was, now = old.solved, new.solved
         changes.append(
             ModelChange(
-                before=summarise(rows_a)[0],
-                after=summarise(rows_b)[0],
+                before=old,
+                after=new,
                 now_fails=tuple(c for c in was if was[c] and now.get(c) is False),
                 now_passes=tuple(c for c in was if now.get(c) and not was[c]),
             )

@@ -4,6 +4,7 @@ its partial data."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from dataclasses import asdict, dataclass, fields
@@ -113,6 +114,11 @@ class ResultRow:
         if self.checks_json:
             return [CheckResult(**c) for c in json.loads(self.checks_json)]
         return [CheckResult(None, self.category, self.scorer, self.passed, self.detail)]
+
+    @property
+    def cut_off(self) -> bool:
+        """Failed after hitting max_tokens. The runner notes that at the end of `detail`."""
+        return bool(re.search(r" \[[^\]]* at max_tokens=\d+\]$", self.detail or ""))
 
     def label(self, check: CheckResult) -> str:
         """How reports name one check, e.g. "refund-case: total"."""

@@ -328,7 +328,10 @@ def _score(row: ResultRow, job: _Job) -> None:
 def _set_verdict(row: ResultRow, job: _Job, verdict: ScoreResult) -> None:
     row.passed, row.score, row.detail = verdict.passed, verdict.score, verdict.detail
     limit = job.settings.max_tokens
-    note = f" [answer cut off at max_tokens={limit}]"
+    if (row.output or "").strip():
+        note = f" [answer cut off at max_tokens={limit}]"
+    else:  # thinking models think first, and backends keep that apart from the answer
+        note = f" [no answer: the model was still thinking at max_tokens={limit}]"
     if not row.passed and (row.output_tokens or 0) >= limit and note not in row.detail:
         row.detail += note
 

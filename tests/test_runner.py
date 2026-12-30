@@ -193,15 +193,27 @@ def test_server_going_away_aborts_but_keeps_partial_results(fake_ollama, respx_m
     assert any(kind == "generate" for kind, _ in fake_ollama.calls)
 
 
-def test_cut_off_answers_say_so(fake_ollama, write_suite, store):
+@pytest.mark.parametrize(
+    ("answer", "note"),
+    [
+        ("half an ans", "[answer cut off at max_tokens=10]"),
+        ("", "[no answer: the model was still thinking at max_tokens=10]"),
+    ],
+)
+def test_cut_off_answers_say_so(fake_ollama, respx_mock, write_suite, store, answer, note):
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(side_effect=lambda _: chat_stream(answer))
     path = write_suite("""
         suite: s
         defaults: {repeats: 1, max_tokens: 10}
         tests:
           - {id: a, prompt: A, check: {type: exact, expected: something else}}
     """)
-    run_id, _ = _run(load_suite(path), store, OllamaBackend().list_models()[:1])
-    assert "cut off at max_tokens=10" in store.results(run_id)[0].detail
+    suite, models = load_suite(path), OllamaBackend().list_models()[:1]
+    for _ in ("generated", "reused"):
+        run_id, _ = _run(suite, store, models)
+        (result,) = store.results(run_id)
+        assert result.detail.endswith(note)
+        assert summarise([result])[0].cut_off == 1
 
 
 # --- reusing earlier results ------------------------------------------------------------

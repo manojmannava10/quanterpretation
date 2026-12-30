@@ -293,12 +293,20 @@ def run(
     console.print(_summary_table(summaries))
     if len(suite.tests) < n_checks and len(summaries) <= MAX_SKILL_COLUMNS:
         console.print(_skills_table(summaries))
+    if len(summaries) > 1:
+        console.print(f"[bold]Best model:[/] {escape(describe_best(summaries))}\n")
     for s in summaries:
         if s.errors:
             first = next(r.error for r in rows if r.model == s.model and r.error)
             console.print(
                 f"[red]{s.errors} of {s.answers} generations failed[/] on {s.model} "
                 f"(counted as wrong). First error: {escape(first)}"
+            )
+        if s.cut_off:
+            console.print(
+                f"[yellow]Ran out of room:[/] {s.cut_off} of {s.answers} answers from {s.model} "
+                "hit max_tokens and failed. Thinking models need a lot of it. Raise max_tokens in "
+                "the suite, and num_ctx and timeout_s with it."
             )
         if s.flaky_tests:
             console.print(

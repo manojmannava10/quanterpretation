@@ -280,6 +280,8 @@ Per **model** (aggregated over tests × repeats):
 
 **Pareto frontier:** treat each model as a point (x = median latency, lower is better; y = pass rate, higher is better). A model is on the frontier if no other model is at least as good on both and strictly better on one. Unit-test this function carefully.
 
+**Too close to call:** a sign test on the checks that only one of two models solves. If a coin would split them at least that unevenly 5% of the time or more, the gap could be luck. Repeats count once, because at temperature 0 they're nearly the same answer. Checks on the same answer aren't fully independent, so the test is a guide, not proof. If the pass rates are also within 5 points, the recommendation says the faster or smaller model is a good pick too; with a bigger gap it says the better model is probably better, but not proven. The leaderboard and the quant ladder show it as well.
+
 ---
 
 ## 9. Measurement rules (correctness matters most here)
@@ -290,6 +292,7 @@ Per **model** (aggregated over tests × repeats):
 3. **Determinism:** default to `temperature: 0` and a fixed `seed`, but still run `repeats` times. Local inference isn't fully deterministic.
 4. **Use medians**, not means, for timing. Show min/max or the interquartile range in the report.
 5. **Same settings for all models:** same `num_ctx`, `max_tokens`, and system prompt. Record them in the run metadata.
+   - **Thinking models:** their thinking counts towards `max_tokens`, speed and time, but isn't part of the answer that gets checked. If one runs out before it answers, the result, the run summary and the leaderboard say so. The ready-made suites allow 3072 tokens; other models stop much sooner, so it costs them nothing.
 6. **Record the environment:** OS, CPU, RAM, GPU/Apple chip (`sysctl -n machdep.cpu.brand_string` on macOS), and backend version. Store this with every run.
 7. **Code execution warning:** `python_tests` runs model-written code on the user's machine. Use a temp dir, `python -I`, a timeout, and no network-dependent tests. Document clearly that it is **not a security sandbox**.
 
@@ -330,7 +333,7 @@ quanterpretation compare RUN_A RUN_B            # e.g. same suite, different mac
 quanterpretation init [PRESET]                  # copy a ready-made suite into cwd (default: starter)
 ```
 
-While a run is in progress, show a `rich` progress bar (model × test). When it finishes, print a summary table: model, pass rate, tok/s, latency, correct/min, and a ★ for models on the Pareto frontier.
+While a run is in progress, show a `rich` progress bar (model × test). When it finishes, print a summary table: model, pass rate, tok/s, latency, correct/min, and a ★ for models on the Pareto frontier. With two or more models, the recommendation from §12.7 follows.
 
 ---
 
@@ -344,7 +347,7 @@ Make it a single self-contained file. It should be clean and readable, look good
 4. **Category breakdown:** heatmap of categories × models by pass rate. `run` prints the same as a table if the suite has several checks per answer.
 5. **Test × model grid:** pass/fail cells. Clicking a cell shows the model's output and the scorer's `detail`, for every check.
 6. **Flaky tests:** a list of checks whose result changed between repeats.
-7. **Best model for your memory:** a one-line answer for a memory limit the reader can change. Picks the highest pass rate that fits; ties go to the lower median latency. Models with nothing right or no memory reading are never picked.
+7. **Best model for your memory:** a one-line answer for a memory limit the reader can change. Picks the highest pass rate that fits; ties go to the lower median latency. Models with nothing right or no memory reading are never picked. If a faster or smaller model may be just as good, it's named too (see "Too close to call" in §8).
 8. **Quant ladder:** the same model at different quant levels, each compared with the largest: memory, time, and which checks it loses or gains. A check counts as passed if more than half of its repeats passed. Models are matched by name with the quant suffix removed.
 
 ---
@@ -379,7 +382,7 @@ SQL is checked by asking for `QUERY = """..."""` and running it on an in-memory 
 
 Rules for these and future job suites (each is one more YAML file in that folder; `tests/test_presets.py` enforces the first and last but one):
 - Cover all 12 skills, with at least 2 checks each.
-- Mix easy and hard checks. If a 3B model gets nearly everything right, the suite can't separate better models. Tried on 3B, 8B and 12B models (161 checks in all four suites): 63 checks were passed by every model and 16 by none, so a stronger model still has room to score higher.
+- Mix easy and hard checks. If a 3B model gets nearly everything right, the suite can't separate better models. Tried on five models from 3B to 12B (161 checks in all four suites): 55 checks were passed by every model and 11 by none, so a stronger model still has room to score higher.
 - Make checks hard with traps from real work (a correction further down, a limit of exactly 50, Dutch "half negen"), not with vague wording.
 - One mistake should cost one point where possible. Check JSON answers field by field, and don't fail a sum because it's in quotes: that's for `structured-output`. A missing last bracket shouldn't cost the facts either.
 - For answers in several lines, show the form to fill in. Small models copy example lines and skip instructions that are far away from the line they're about.
@@ -425,9 +428,3 @@ Built in three parts, each tested and committed separately:
 - Small, focused modules; no premature abstraction beyond the Backend/Scorer protocols.
 - Errors shown to users should say *what* went wrong and *how to fix it* (e.g. "Ollama not reachable at localhost:11434. Is `ollama serve` running?").
 - Commit after each milestone with a clear message.
-
----
-
-## 16. Resume framing (for the README / portfolio)
-
-> Built an open-source LLM evaluation tool that benchmarks local models on user-defined tasks, measuring quality, latency, throughput, and memory across quantisation levels. It identifies Pareto-optimal models per machine. Python, SQLite, Plotly; tested with mocked backends; published to PyPI.

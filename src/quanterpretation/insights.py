@@ -7,8 +7,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from quanterpretation.metrics import ModelSummary, check_verdicts
-from quanterpretation.store import ResultRow
+from quanterpretation.metrics import ModelSummary, about_equal, too_close
 
 # The quant level at the end of a model name, e.g. "-q4_K_M", ":IQ3_XS" or "-fp16".
 _QUANT_SUFFIX = re.compile(r"[-:_.](?:ud-)?(?:i?q\d\w*|b?fp?(?:16|32))$", re.IGNORECASE)
@@ -22,38 +21,80 @@ def memory_gb(s: ModelSummary) -> float | None:
     return round(s.memory_bytes / 1e9, 1) if s.memory_bytes else None
 
 
-def best_within(
-    summaries: Sequence[ModelSummary], max_gb: float | None = None
-) -> ModelSummary | None:
-    """The most accurate model within the limit. Ties go to the faster one.
-
-    Skips models that got nothing right, and with a limit also models whose memory use wasn't
+def _fits(summaries: Sequence[ModelSummary], max_gb: float | None) -> list[ModelSummary]:
+    """Skips models that got nothing right, and with a limit also models whose memory use wasn't
     measured (llama.cpp doesn't report it).
     """
-    fits = [
+    return [
         s
         for s in summaries
         if s.passed
         and s.median_latency_s is not None
         and (max_gb is None or ((gb := memory_gb(s)) is not None and gb <= max_gb))
     ]
-    return max(fits, key=lambda s: (s.pass_rate, -(s.median_latency_s or 0)), default=None)
+
+
+def best_within(
+    summaries: Sequence[ModelSummary], max_gb: float | None = None
+) -> ModelSummary | None:
+    """The most accurate model within the limit. Ties go to the faster one."""
+    return max(
+        _fits(summaries, max_gb),
+        key=lambda s: (s.pass_rate, -(s.median_latency_s or 0)),
+        default=None,
+    )
+
+
+def _close_call(best: ModelSummary, summaries: Sequence[ModelSummary]) -> str:
+    """Mention one faster or smaller model that may be just as good as the best one.
+
+    Empty if there's none, because then the best one is the right pick anyway.
+    """
+    equal, maybe = [], []
+    for s in summaries:
+        faster = s.median_latency_s < best.median_latency_s
+        gb, best_gb = memory_gb(s), memory_gb(best)
+        saved = round(best_gb - gb, 1) if gb is not None and best_gb is not None else 0
+        if s is best or not (faster or saved > 0) or not too_close(s, best):
+            continue
+        facts = [f"passed {s.pass_rate:.0%}", f"takes {s.median_latency_s:.2f} s"]
+        if saved:
+            facts.append(f"uses {abs(saved):.1f} GB {'less' if saved > 0 else 'more'}")
+        text = f"{s.model} ({', '.join(facts)})"
+        reason = "too"
+        if not faster:
+            reason = "if you're short on memory"
+        elif saved < 0:
+            reason = "if speed matters more than memory"
+        (equal if about_equal(s, best) else maybe).append((s, text, reason))
+    if equal:
+        _, text, reason = min(equal, key=lambda o: o[0].median_latency_s)
+        return f" Too close to call: {text} did about as well, so it's a good pick {reason}."
+    if maybe:
+        _, text, _ = max(maybe, key=lambda o: o[0].pass_rate)
+        n = len(best.solved)
+        checks = f"{n} check{'' if n == 1 else 's'}"
+        return (
+            f" It's probably better than {text}, but {checks} can't prove it. Add more to be sure."
+        )
+    return ""
 
 
 def describe_best(summaries: Sequence[ModelSummary], max_gb: float | None = None) -> str:
-    """One or two sentences answering "which model should I use?"."""
+    """A few sentences answering "which model should I use?"."""
     best = best_within(summaries, max_gb)
     if best:
+        close = _close_call(best, _fits(summaries, max_gb))
         gb = memory_gb(best)
         passed, time = f"{best.pass_rate:.0%}", f"{best.median_latency_s:.2f}"
         if gb is None:
             return (
                 f"Use {best.model}. It passed {passed} of its checks and takes {time} s per "
-                "answer. Its memory use wasn't measured."
+                f"answer. Its memory use wasn't measured.{close}"
             )
         return (
             f"Use {best.model}. It passed {passed} of its checks, takes {time} s per answer and "
-            f"uses {gb:.1f} GB."
+            f"uses {gb:.1f} GB.{close}"
         )
     useful = [s for s in summaries if best_within([s])]
     if not useful:
@@ -98,9 +139,7 @@ class QuantLadder:
     rungs: tuple[Rung, ...]  # smallest quant first; the last is what the others compare to
 
 
-def quant_ladders(
-    rows: Sequence[ResultRow], summaries: Sequence[ModelSummary]
-) -> list[QuantLadder]:
+def quant_ladders(summaries: Sequence[ModelSummary]) -> list[QuantLadder]:
     """One ladder per model that ran at two or more quant levels."""
     families: dict[tuple[str, str | None], list[ModelSummary]] = defaultdict(list)
     for s in summaries:
@@ -108,9 +147,8 @@ def quant_ladders(
         if _bits(s.quant) and s.median_latency_s is not None:
             families[_base_name(s.model), s.param_size].append(s)
 
-    solved = solved_checks(rows)
     return [
-        _ladder(name, group, solved)
+        _ladder(name, group)
         for (name, _), group in families.items()
         if len({s.quant for s in group}) > 1
     ]
@@ -126,28 +164,15 @@ def _bits(quant: str | None) -> int | None:
     return int(digits.group()) if digits else None
 
 
-def solved_checks(rows: Sequence[ResultRow]) -> dict[str, dict[str, bool]]:
-    """model -> check -> whether it passed on more than half of its repeats."""
-    by_model: dict[str, list[ResultRow]] = defaultdict(list)
-    for r in rows:
-        by_model[r.model].append(r)
-    return {
-        model: {label: sum(v) * 2 > len(v) for label, v in check_verdicts(group).items()}
-        for model, group in by_model.items()
-    }
-
-
-def _ladder(
-    name: str, group: list[ModelSummary], solved: dict[str, dict[str, bool]]
-) -> QuantLadder:
+def _ladder(name: str, group: list[ModelSummary]) -> QuantLadder:
     group = sorted(group, key=lambda s: (_bits(s.quant) or 0, s.memory_bytes or 0))
     quants = [s.quant for s in group]
     # Two names can share a quant level (qwen3:8b is also q4_K_M), so fall back to full names.
     labels = [str(s.quant) if quants.count(s.quant) == 1 else s.model for s in group]
-    top, top_checks = group[-1], solved[group[-1].model]
+    top, top_checks = group[-1], group[-1].solved
     rungs = []
     for label, s in zip(labels, group, strict=True):
-        checks = solved[s.model]
+        checks = s.solved
         shared = [c for c in checks if c in top_checks]  # a stopped run may have missed some
         lost = tuple(c for c in shared if top_checks[c] and not checks[c])
         gained = tuple(c for c in shared if checks[c] and not top_checks[c])
@@ -181,7 +206,10 @@ def _verdict(
         parts.append(f"passes {_checks(gained)} that {top_label} fails")
     if not lost and not gained:
         parts.append("passes exactly the same checks")
-    return f"Compared with {top_label}, {label} {', '.join(parts[:-1])} and {parts[-1]}."
+    text = f"Compared with {top_label}, {label} {', '.join(parts[:-1])} and {parts[-1]}."
+    if (lost or gained) and too_close(s, top):
+        text += " That difference is small enough to be luck."
+    return text
 
 
 def _checks(labels: tuple[str, ...]) -> str:

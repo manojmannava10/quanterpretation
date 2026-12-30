@@ -24,7 +24,8 @@ def test_real_generate_and_unload():
         pytest.skip("Ollama isn't running or has no models")
     backend = OllamaBackend()
     model = models[0]
-    result = backend.generate(model, "Reply with the word: hello", None, GenOptions(max_tokens=16))
+    options = GenOptions(max_tokens=2048)  # the first model may be one that thinks before answering
+    result = backend.generate(model, "Reply with the word: hello", None, options)
     assert result.text.strip()
     assert result.output_tokens > 0
     assert result.tokens_per_s > 0

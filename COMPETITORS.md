@@ -41,8 +41,8 @@ memory on your machine *and* compares quant levels. whichllm is the closest new 
    `analyst`, next to the general starter suite. Each covers the same 12 skills in 8 or 9 prompts.)** People get value before writing any YAML.
 5. **Import promptfoo tests.** People who already have promptfoo tests could switch with no
    rewriting.
-6. **Show when a difference is just noise.** We already run repeats, so we can mark results that
-   are too close to call.
+6. **Show when a difference is just noise. (Built: in the report's recommendation, leaderboard and
+   quant ladder.)** Mark results that are too close to call.
 7. **Later: an opt-in shared results database,** like LocalScore's but with quality included.
    Bigger step with privacy questions; leave until after v1.
 

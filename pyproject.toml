@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE", "src/quanterpretation/report/plotly-LICENSE.txt"]
 keywords = ["llm", "benchmark", "ollama", "llama.cpp", "quantization", "gguf"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",

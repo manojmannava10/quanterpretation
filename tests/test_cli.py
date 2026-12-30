@@ -92,6 +92,15 @@ def test_run_bad_suite(write_suite):
     assert "check.expected" in result.output
 
 
+def test_run_recommends_a_model_when_there_is_a_choice(fake_ollama, write_suite, tmp_path):
+    fake_ollama.answer = lambda model, prompt: "Canberra"
+    path = str(write_suite(SIMPLE_SUITE))
+    db = str(tmp_path / "r.db")
+    assert "Best model: Use " in runner.invoke(app, ["run", path, "--all", "--db", db]).output
+    one = runner.invoke(app, ["run", path, "--models", "tiny:q4", "--db", db]).output
+    assert "Best model" not in one
+
+
 def test_second_run_says_results_were_reused(fake_ollama, write_suite, tmp_path):
     args = ["run", str(write_suite(SIMPLE_SUITE)), "--all", "--db", str(tmp_path / "r.db")]
     assert "Reused" not in runner.invoke(app, args).output

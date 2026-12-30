@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from math import comb
 from statistics import mean, median
 
 from quanterpretation.store import ResultRow
@@ -19,6 +20,7 @@ class ModelSummary:
     total: int  # checks, which is the same as answers unless a test has several
     passed: int
     errors: int
+    cut_off: int  # answers that failed after running into max_tokens
     reused: int
     median_tokens_per_s: float | None
     median_ttft_s: float | None
@@ -30,6 +32,7 @@ class ModelSummary:
     consistency: float | None  # share of repeated checks whose verdict never changed
     flaky_tests: tuple[str, ...]
     category_pass_rates: dict[str, float]
+    solved: dict[str, bool]  # check -> whether it passed on more than half of its repeats
     on_frontier: bool
 
     @property
@@ -57,6 +60,24 @@ def pareto_frontier(points: Sequence[Point]) -> set[str]:
         return as_good and better
 
     return {p.name for p in points if not any(dominates(q, p) for q in points)}
+
+
+def too_close(a: ModelSummary, b: ModelSummary) -> bool:
+    """Whether the gap between two models could easily be luck.
+
+    An exact sign test: only checks that one model solves and the other doesn't say anything
+    about which is better. If they were equally good, each of those would be a coin flip. It's
+    too close if coins would split at least this unevenly 5% of the time or more, which is always
+    the case with fewer than 6 such checks.
+    """
+    differ = [a.solved[c] for c in a.solved if c in b.solved and a.solved[c] != b.solved[c]]
+    n, most = len(differ), max(sum(differ), len(differ) - sum(differ))
+    return 2 * sum(comb(n, k) for k in range(most, n + 1)) / 2**n >= 0.05
+
+
+def about_equal(a: ModelSummary, b: ModelSummary) -> bool:
+    """Whether the gap in pass rate, as displayed, is too small to matter much."""
+    return abs(round(a.pass_rate * 100) - round(b.pass_rate * 100)) <= 5
 
 
 def correct_per_minute(rows: Sequence[ResultRow]) -> float | None:
@@ -90,7 +111,8 @@ def summarise(rows: Sequence[ResultRow]) -> list[ModelSummary]:
 def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> ModelSummary:
     ok = [r for r in rows if r.error is None]
     times = [r.total_s for r in ok if r.total_s is not None]
-    consistency, flaky = _consistency(rows)
+    verdicts = check_verdicts(rows)
+    consistency, flaky = _consistency(verdicts)
     checks = [c for r in rows for c in r.checks]
     categories: dict[str, list[bool]] = defaultdict(list)
     for c in checks:
@@ -103,6 +125,7 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
         total=len(checks),
         passed=sum(c.passed for c in checks),
         errors=len(rows) - len(ok),
+        cut_off=sum(r.cut_off for r in rows),
         reused=sum(r.reused for r in rows),
         median_tokens_per_s=_median([r.tokens_per_s for r in ok if r.tokens_per_s]),
         median_ttft_s=_median([r.ttft_s for r in ok]),
@@ -114,13 +137,13 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
         consistency=consistency,
         flaky_tests=flaky,
         category_pass_rates={c: mean(passed) for c, passed in categories.items()},
+        solved={label: sum(v) * 2 > len(v) for label, v in verdicts.items()},
         on_frontier=on_frontier,
     )
 
 
-def _consistency(rows: list[ResultRow]) -> tuple[float | None, tuple[str, ...]]:
+def _consistency(verdicts: dict[str, list[bool]]) -> tuple[float | None, tuple[str, ...]]:
     """(share of checks with a stable verdict, the flaky ones). None if nothing was repeated."""
-    verdicts = check_verdicts(rows)
     repeated = {test_id: v for test_id, v in verdicts.items() if len(v) > 1}
     if not repeated:
         return None, ()

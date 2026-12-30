@@ -13,8 +13,14 @@ from typing import Any
 from jinja2 import Environment, PackageLoader, StrictUndefined
 from markupsafe import Markup
 
-from quanterpretation.insights import describe_best, memory_gb, memory_steps, quant_ladders
-from quanterpretation.metrics import ModelSummary, check_verdicts, summarise
+from quanterpretation.insights import (
+    best_within,
+    describe_best,
+    memory_gb,
+    memory_steps,
+    quant_ladders,
+)
+from quanterpretation.metrics import ModelSummary, check_verdicts, summarise, too_close
 from quanterpretation.store import ResultRow
 
 HEAT_STEPS = 6  # colour steps in the category heatmap, defined in the template's CSS
@@ -74,8 +80,9 @@ def build_context(
         "summaries": summaries,
         "max_memory_gb": max_memory_gb,
         "best": describe_best(summaries, max_memory_gb),
+        "too_close": _too_close_to_top(summaries),
         "unmeasured": [s.model for s in summaries if s.passed and memory_gb(s) is None],
-        "ladders": quant_ladders(rows, summaries),
+        "ladders": quant_ladders(summaries),
         "not_charted": [s.model for s in summaries if s.median_latency_s is None],
         "heatmap": _heatmap(rows, models),
         "models": models,
@@ -112,6 +119,14 @@ def build_context(
             ],
         },
     }
+
+
+def _too_close_to_top(summaries: list[ModelSummary]) -> set[str]:
+    """Models whose gap to the most accurate one could be luck."""
+    top = best_within(summaries)
+    if top is None:
+        return set()
+    return {s.model for s in summaries if s is not top and s.passed and too_close(s, top)}
 
 
 def _num(value: float | None, spec: str = ".2f", suffix: str = "") -> str:

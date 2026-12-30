@@ -67,7 +67,7 @@ def test_describe_best_when_nothing_fits_ignores_useless_models():
 
 
 def test_memory_steps_only_list_limits_where_the_answer_changes():
-    worse_but_bigger = model("bad", "100", 1, 7.0)
+    worse_but_bigger = model("bad", "100", 3, 7.0)
     summaries = summarise(LARGE + worse_but_bigger + SMALL + MEDIUM)
     steps = memory_steps(summaries)
     assert [limit for limit, _ in steps] == [2.0, 5.0, 10.0]
@@ -75,11 +75,57 @@ def test_memory_steps_only_list_limits_where_the_answer_changes():
         assert answer == describe_best(summaries, limit)
 
 
+def test_names_a_faster_model_that_did_about_as_well():
+    summaries = summarise(
+        model("big", "1" * 39 + "0", 4, 8.0)
+        + model("quick", "1" * 38 + "00", 1, 2.5)
+        + model("poor", "1" * 10 + "0" * 30, 0.5, 2.0)
+    )
+    assert describe_best(summaries) == (
+        "Use big. It passed 98% of its checks, takes 4.00 s per answer and uses 8.0 GB. Too close "
+        "to call: quick (passed 95%, takes 1.00 s, uses 5.5 GB less) did about as well, so it's a "
+        "good pick too."
+    )
+
+
+@pytest.mark.parametrize(
+    ("total_s", "gb", "ending"),
+    [
+        (
+            9,
+            2.0,
+            "6.0 GB less) did about as well, so it's a good pick if you're short on memory.",
+        ),
+        (
+            1,
+            9.0,
+            "so it's a good pick if speed matters more than memory.",
+        ),
+        (1, None, "takes 1.00 s) did about as well, so it's a good pick too."),
+    ],
+)
+def test_says_who_the_close_model_is_good_for(total_s, gb, ending):
+    rows = model("best", "1" * 40, 4, 8.0) + model("other", "1" * 39 + "0", total_s, gb)
+    assert describe_best(summarise(rows)).endswith(ending)
+
+
+def test_a_big_gap_on_few_checks_is_called_uncertain():
+    assert describe_best(summarise(LARGE + MEDIUM + SMALL)).endswith(
+        " It's probably better than medium (passed 67%, takes 2.00 s, uses 5.0 GB less), but 3 "
+        "checks can't prove it. Add more to be sure."
+    )
+
+
+def test_a_close_model_that_is_slower_and_bigger_is_not_mentioned():
+    summaries = summarise(model("best", "111", 1, 2.0) + model("worse", "110", 2, 5.0))
+    assert describe_best(summaries).endswith("uses 2.0 GB.")
+
+
 # --- quant ladders ----------------------------------------------------------------------
 
 
 def ladders(rows):
-    return quant_ladders(rows, summarise(rows))
+    return quant_ladders(summarise(rows))
 
 
 def test_ladder_compares_each_quant_with_the_largest():
@@ -95,7 +141,8 @@ def test_ladder_compares_each_quant_with_the_largest():
     assert (q4.lost, q4.gained) == (("t1", "t2"), ("t3",))
     assert q4.verdict == (
         "Compared with Q8_0, Q4_K_M uses 3.0 GB less memory, takes 1.00 s per answer instead of "
-        "3.00 s, fails 2 checks that Q8_0 passes and passes 1 check that Q8_0 fails."
+        "3.00 s, fails 2 checks that Q8_0 passes and passes 1 check that Q8_0 fails. "
+        "That difference is small enough to be luck."
     )
     assert q5.verdict.endswith("and passes exactly the same checks.")
     assert q8.verdict is None

@@ -145,7 +145,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
   <p id="best" aria-live="polite">{{ best }}</p>
   <p class="limit"><label for="limit">Memory limit</label>
     <input id="limit" type="number" min="0" step="0.5" inputmode="decimal" placeholder="none" value="{{ '%g' % max_memory_gb if max_memory_gb is not none else '' }}"> GB</p>
-  <p class="sub note">Picks the most accurate model that fits, and the faster one in a tie. Your system and other apps need memory too, so set the limit below your machine's total.{% if unmeasured %} With a limit, these are left out because their memory use wasn't measured: {{ unmeasured | join(', ') }}.{% endif %}</p>
+  <p class="sub note">Picks the most accurate model that fits, and the faster one in a tie. It also names a faster or smaller model if the gap could be luck. Your system and other apps need memory too, so set the limit below your machine's total.{% if unmeasured %} With a limit, these are left out because their memory use wasn't measured: {{ unmeasured | join(', ') }}.{% endif %}</p>
 </section>
 
 <section>
@@ -165,7 +165,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 
 <section>
   <h2>Leaderboard</h2>
-  <p class="sub"><span class="star">★</span> marks the best trade-offs. Speeds are medians. The small print under time is the fastest and slowest answer.</p>
+  <p class="sub"><span class="star">★</span> marks the best trade-offs. Speeds are medians. The small print under time is the fastest and slowest answer.{% if too_close %} “Gap could be luck” means there are too few checks to be sure the top model is really better.{% endif %}</p>
   <div class="scroll">
   <table id="leaderboard">
     <thead><tr>
@@ -176,9 +176,9 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
     <tbody>
     {% for s in summaries %}
       <tr>
-        <th scope="row" data-v="{{ s.model }}">{{ s.model }}{% if s.on_frontier %} <span class="star" role="img" aria-label="best trade-off">★</span>{% endif %}{% if s.errors %}<small>{{ s.errors }} of {{ s.total }} failed to generate (counted as wrong)</small>{% endif %}</th>
+        <th scope="row" data-v="{{ s.model }}">{{ s.model }}{% if s.on_frontier %} <span class="star" role="img" aria-label="best trade-off">★</span>{% endif %}{% if s.errors %}<small>{{ s.errors }} of {{ s.answers }} answers failed to generate (counted as wrong)</small>{% endif %}{% if s.cut_off %}<small>{{ s.cut_off }} of {{ s.answers }} answers hit max_tokens (raise it for a fair score)</small>{% endif %}</th>
         <td data-v="{{ s.quant or '' }}">{{ s.quant or '–' }}</td>
-        <td class="n" data-v="{{ s.pass_rate }}">{{ (s.pass_rate * 100) | num('.0f', '%') }}<small>{{ s.passed }} of {{ s.total }}</small></td>
+        <td class="n" data-v="{{ s.pass_rate }}">{{ (s.pass_rate * 100) | num('.0f', '%') }}<small>{{ s.passed }} of {{ s.total }}</small>{% if s.model in too_close %}<small>gap could be luck</small>{% endif %}</td>
         <td class="n" data-v="{{ s.correct_per_min if s.correct_per_min is not none else '' }}">{{ s.correct_per_min | num('.1f') }}</td>
         <td class="n" data-v="{{ s.median_tokens_per_s if s.median_tokens_per_s is not none else '' }}">{{ s.median_tokens_per_s | num('.1f') }}</td>
         <td class="n" data-v="{{ s.median_ttft_s if s.median_ttft_s is not none else '' }}">{{ s.median_ttft_s | num('.2f', ' s') }}</td>

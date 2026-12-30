@@ -103,7 +103,7 @@ def test_failed_generations_and_missing_models_are_explained():
 
     html = page([row("m"), failed], settings_json=settings)
     assert "No results were saved for never-ran" in html
-    assert "1 of 1 failed to generate" in html
+    assert "1 of 1 answers failed to generate" in html
 
 
 def test_test_that_one_model_never_reached_has_an_empty_cell():
@@ -143,6 +143,14 @@ def test_best_model_section_uses_the_memory_limit():
     assert ctx["data"]["best"]["any"].startswith("Use large.")
     assert ctx["unmeasured"] == ["unknown"]
     assert 'value="4.5"' in render_report(RUN, rows, 4.5)
+
+
+def test_leaderboard_marks_gaps_that_could_be_luck():
+    few = [row(m, "t", passed=m == "top") for m in ("top", "other")]
+    other_right = [row("other", "easy"), row("top", "easy")]
+    assert "<small>gap could be luck</small>" in render_report(RUN, few + other_right)
+    many = [row(m, f"t{i}", passed=m == "top") for m in ("top", "other") for i in range(6)]
+    assert "<small>gap could be luck</small>" not in render_report(RUN, many + other_right)
 
 
 def test_quant_section_with_and_without_a_ladder():

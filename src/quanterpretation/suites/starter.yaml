@@ -17,10 +17,10 @@ suite: starter
 defaults:
   temperature: 0
   seed: 42
-  max_tokens: 768
+  max_tokens: 3072  # room for thinking models. Others stop much sooner
   num_ctx: 4096
   repeats: 3        # run each test 3 times, to spot answers that change
-  timeout_s: 120
+  timeout_s: 300
 
 tests:
   # --- extraction: find the right fact in messy text ---

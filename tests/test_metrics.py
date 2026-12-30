@@ -5,7 +5,13 @@ from dataclasses import asdict
 
 import pytest
 
-from quanterpretation.metrics import Point, correct_per_minute, pareto_frontier, summarise
+from quanterpretation.metrics import (
+    Point,
+    correct_per_minute,
+    pareto_frontier,
+    summarise,
+    too_close,
+)
 from quanterpretation.store import CheckResult, ResultRow
 
 
@@ -160,3 +166,32 @@ def test_flaky_names_the_check_that_changed():
     (s,) = summarise(rows)
     assert s.flaky_tests == ("case: total",)
     assert s.consistency == 0.5
+
+
+# --- too close to call ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        pytest.param("1111", "1111", True, id="same-answers"),
+        pytest.param("11111", "00000", True, id="five-checks-prove-nothing"),
+        pytest.param("111111", "000000", False, id="six-in-a-row"),
+        pytest.param("1" * 7 + "0", "0" * 7 + "1", True, id="7-to-1"),
+        pytest.param("1" * 8 + "0", "0" * 8 + "1", False, id="8-to-1"),
+        pytest.param("1" * 40, "1" * 35 + "0" * 5, True, id="shared-passes-do-not-count"),
+    ],
+)
+def test_too_close(a, b, expected):
+    rows = [
+        row(name, f"t{i}", passed=p == "1")
+        for name in ("a", "b")
+        for i, p in enumerate((a, b)[name == "b"])
+    ]
+    first, second = summarise(rows)
+    assert too_close(first, second) is too_close(second, first) is expected
+
+
+def test_repeats_do_not_count_as_extra_evidence():
+    rows = [row(m, "t", i, passed=m == "a") for m in ("a", "b") for i in range(10)]
+    assert too_close(*summarise(rows))

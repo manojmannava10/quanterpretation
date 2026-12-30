@@ -68,7 +68,11 @@ minutes for a 12B one.
 `init` copies a YAML file into your folder for you to run and edit, and never replaces one you've
 already edited. Some checks are easy and some are hard, so weak and strong models get different
 scores. For scale, across the four suites Llama 3.2 3B passed 52% (q4) and
-53% (q8) of the checks, Llama 3.1 8B 70%, and Gemma 3 12B 82%.
+53% (q8) of the checks, Llama 3.1 8B 70%, Qwen 3 8B 76%, and Gemma 3 12B 82%.
+
+Thinking models such as Qwen 3 are much slower: 4 to 9 minutes per suite here. If one is still
+thinking when it reaches `max_tokens`, it gives no answer, and the summary tells you. Raise
+`max_tokens` then, and `num_ctx` and `timeout_s` with it.
 
 They show how models do on our questions, not on your work. With 2 to 7 checks per skill, a
 skill's score is a hint, not proof. For an answer you can rely on, swap in prompts you really use.
@@ -116,12 +120,15 @@ doesn't affect the timings.
 
 `quanterpretation report` writes `report.html`: a quality vs. speed chart, a sortable leaderboard,
 pass rates by category, every answer with the reason it passed or failed, and any flaky tests. It's
-one file that works offline. It also answers two questions directly:
+one file that works offline. It also answers three questions directly:
 
 - **Which model should I use in X GB?** Type a limit on the page, or pass `--max-memory 8` to get the
   answer in the terminal too. It picks the most accurate model that fits; ties go to the faster one.
 - **What does a smaller quant cost me?** If you ran one model at two or more quant levels, you'll see
   the memory and time saved, and exactly which of your checks the smaller one loses or gains.
+- **Is that difference real, or just luck?** If a faster or smaller model did about as well, the
+  report says so. If a gap could be luck, it tells you that you need more tests to be sure. `run`
+  prints this too.
 
 ```sh
 quanterpretation report                         # latest run
@@ -164,7 +171,7 @@ quanterpretation run starter.yaml --all --backend llamacpp \
 |---|---|
 | ★ | On the Pareto frontier: no other model does as well on both speed and pass rate |
 | Correct/min | Right answers per minute: pass rate x (60 / average seconds per answer) |
-| TTFT | Time to first token: how long until the answer starts |
+| TTFT | Time to first token: how long until the answer starts, after any thinking |
 | Time | Median seconds for a whole answer |
 | Mem | Memory the loaded model uses |
 
