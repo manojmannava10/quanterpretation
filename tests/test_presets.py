@@ -96,3 +96,11 @@ def assert_fair(check: CheckConfig, right: list[str], wrong: list[str]) -> None:
         # A sample with a typo would "fail" too, and prove nothing.
         assert "SyntaxError" not in result.detail
         assert "NameError" not in result.detail
+
+
+def test_a_missing_bracket_does_not_cost_the_facts(suites):
+    """3B models really do this. One mistake shouldn't cost every point."""
+    test = next(t for t in suites["developer"].tests if t.id == "env-to-json")
+    answer = ANSWERS["developer"]["env-to-json"][0][0].removesuffix("}")
+    passed = {c.name for c in test.checks if score_output(answer, c.check).passed}
+    assert passed == {"port-and-name", "hosts", "setting-not-set"}

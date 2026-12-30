@@ -358,7 +358,7 @@ Make it a single self-contained file. It should be clean and readable, look good
 - **reasoning** (3): short arithmetic and logic puzzles with one right answer → `exact`
 - **instruction-following** (2): "reply in exactly 3 bullet points" style → `regex`
 
-**Suites by job:** `developer`, `support`, `office` and `analyst`. The goal is the most information for the least waiting: every job suite covers the same 12 skills with 8 or 9 prompts, close to 40 checks, and `repeats: 1`. All are checked without an LLM judge.
+**Suites by job:** `developer`, `support`, `office` and `analyst`. The goal is the most information for the least waiting: every job suite covers the same 12 skills with 8 or 9 prompts, about 40 checks, and `repeats: 1`. All are checked without an LLM judge.
 
 | Skill (`category`) | What it shows |
 |---|---|
@@ -379,8 +379,9 @@ SQL is checked by asking for `QUERY = """..."""` and running it on an in-memory 
 
 Rules for these and future job suites (each is one more YAML file in that folder; `tests/test_presets.py` enforces the first and last but one):
 - Cover all 12 skills, with at least 2 checks each.
-- Mix easy and hard checks. If a 3B model gets nearly everything right, the suite can't separate better models.
-- One mistake should cost one point where possible. Check JSON answers field by field, and don't fail a sum because it's in quotes: that's for `structured-output`.
+- Mix easy and hard checks. If a 3B model gets nearly everything right, the suite can't separate better models. Tried on 3B, 8B and 12B models (161 checks in all four suites): 63 checks were passed by every model and 16 by none, so a stronger model still has room to score higher.
+- Make checks hard with traps from real work (a correction further down, a limit of exactly 50, Dutch "half negen"), not with vague wording.
+- One mistake should cost one point where possible. Check JSON answers field by field, and don't fail a sum because it's in quotes: that's for `structured-output`. A missing last bracket shouldn't cost the facts either.
 - For answers in several lines, show the form to fill in. Small models copy example lines and skip instructions that are far away from the line they're about.
 - Questions that need thinking let the model show its working, and check only the last lines.
 - Every check needs right and wrong sample answers in `tests/preset_answers/SUITE.py`, to prove its check is fair.

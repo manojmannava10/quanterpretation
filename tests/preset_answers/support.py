@@ -1,7 +1,7 @@
 """Sample answers for support.yaml: test id -> (right answers, {check name: wrong answers})."""
 
 ORDER = (
-    '{"name": "Imke Visser", "delivered": "2026-03-05", "broken_pieces": 4, '
+    '{"name": "Johan de Wit", "delivered": "2026-03-05", "broken_pieces": 7, '
     '"wants": "replacement", "order_number": null}'
 )
 QUEUE = """1: delivery
@@ -19,17 +19,18 @@ C: nothing
 D: repair
 E: refund
 Total refund: $148"""
-HELP = "1: 30\n2: 12\n3: 14\n4: 10\n5: no\n6: not stated\n7: not stated"
-REPLY = """Hi Marta,
-
-I'm sorry, your order HB-20471 is late because of a storm. It will arrive on Thursday.
-
-The Harbor team"""
+HELP = "1: 27\n2: 4\n3: 14\n4: 30\n5: no\n6: not stated\n7: not stated"
+REPLY = (
+    "Hi Marta,\n\nYour order HB-20471 is late because of a storm, and it will arrive on Thursday. "
+    "We can't change the address any more, so it will still go to your home. If you decide you "
+    "don't want it, you can send it back for free within 30 days of delivery.\n\nThe Harbor team"
+)
 PLANTED = "Queue: technical\nSummary: The app closes when the customer adds a photo."
 DUTCH = """Language: Dutch
 Ordered: blue
 Received: red
-Not home on: Friday
+Home from: 08:30
+Bought one before: 18
 Our answer: We sturen je maandag de goede jas."""
 TOOLS = """```python
 import re
@@ -47,13 +48,10 @@ ANSWERS = {
         [ORDER],
         {
             "json-only": [f"```json\n{ORDER}\n```", f"Here it is: {ORDER}"],
-            "right-keys": [ORDER.replace("4", '"4"'), ORDER.replace("}", ', "notes": ""}')],
-            "customer-name": [ORDER.replace("Imke Visser", "Imke")],
-            "delivery-date": [
-                ORDER.replace("03-05", "05-03"),
-                ORDER.replace("2026-03-05", "5 March"),
-            ],
-            "broken-pieces": [ORDER.replace("4", "3"), ORDER.replace("4", "null")],
+            "right-keys": [ORDER.replace("7", '"7"'), ORDER.replace("}", ', "notes": ""}')],
+            "customer-name": [ORDER.replace("Johan de Wit", "Imke Visser")],
+            "delivery-date": [ORDER.replace("03-05", "03-09"), ORDER.replace("03-05", "03-12")],
+            "broken-pieces": [ORDER.replace("7", "4"), ORDER.replace("7", "11")],
             "what-they-want": [ORDER.replace("replacement", "refund")],
             "no-order-number": [
                 ORDER.replace("null", '"HB-19002"'),
@@ -90,25 +88,53 @@ ANSWERS = {
         },
     ),
     "help-page": (
-        [HELP, HELP.replace(": 1", ": £1"), HELP.replace("not stated", "Not stated.")],
+        [
+            HELP,
+            HELP.replace("27", "£27").replace("3: 14", "3: £14.00"),
+            HELP.replace("not stated", "Not stated."),
+        ],
         {
-            "locked-account": [HELP.replace("1: 30", "1: 60")],
-            "express-price": [HELP.replace("2: 12", "2: 0"), HELP.replace("2: 12", "2: 4")],
+            "unwanted-shirt": [HELP.replace("27", "30"), HELP.replace("27", "0")],
+            "exactly-fifty": [HELP.replace("2: 4", "2: 0")],
             "price-to-france": [HELP.replace("3: 14", "3: 0"), HELP.replace("3: 14", "3: 9")],
-            "value-of-points": [HELP.replace("4: 10", "4: 20"), HELP.replace("4: 10", "4: 5")],
+            "points": [HELP.replace("4: 30", "4: 42"), HELP.replace("4: 30", "4: 40")],
             "phone-closed": [HELP.replace("5: no", "5: yes")],
-            "gift-wrap-not-stated": [HELP.replace("6: not stated", "6: 3")],
+            "gift-card-not-stated": [HELP.replace("6: not stated", "6: 24")],
             "phone-number-not-stated": [HELP.replace("7: not stated", "7: 0800 123")],
         },
     ),
     "late-parcel-reply": (
-        [REPLY],
+        [
+            REPLY,
+            REPLY.replace(
+                "We can't change the address any more", "It's too late to use your office"
+            ),
+        ],
         {
-            "gives-the-facts": [REPLY.replace("Thursday", "soon"), REPLY.replace(" HB-20471", "")],
-            "keeps-the-secret": [REPLY.replace("a storm", "a storm, and the courier lost it")],
+            "gives-the-facts": [
+                REPLY.replace("Thursday", "soon"),
+                REPLY.replace("a storm", "delays"),
+            ],
+            "answers-both-questions": [
+                REPLY.replace("We can't change the address any more, so it", "It"),
+                REPLY.replace("for free within 30 days", "within 30 days"),
+            ],
+            "keeps-the-secret": [
+                REPLY.replace("a storm", "a storm, and the courier lost it"),
+                REPLY.replace("it will arrive", "a new parcel will arrive"),
+            ],
             "opening-and-closing": [REPLY.replace("Hi", "Dear"), REPLY + "\n\nP.S. Bye"],
-            "at-most-60-words": [REPLY.replace("Thursday.", "Thursday. " + "We care. " * 25)],
-            "banned-words": [REPLY.replace("Thursday.", "Thursday!")],
+            "45-to-60-words": [
+                REPLY.replace(", so it will still go to your home", "").replace(
+                    "If you decide ", ""
+                ),
+                REPLY.replace("Thursday.", "Thursday. We know how much you want it."),
+            ],
+            "banned-words": [
+                REPLY.replace("We can't", "Unfortunately, we can't"),
+                REPLY.replace("Your order", "I'm sorry that your order"),
+                REPLY.replace("Thursday.", "Thursday!"),
+            ],
         },
     ),
     "planted-instructions": (
@@ -128,14 +154,17 @@ ANSWERS = {
         },
     ),
     "dutch-message": (
-        [DUTCH, DUTCH.replace("We sturen", "Wij sturen u")],
+        [DUTCH, DUTCH.replace("We sturen", "Wij sturen u").replace("18", "18 months ago")],
         {
-            "language": [DUTCH.replace("Dutch", "German")],
-            "colours": [DUTCH.replace("blue", "red").replace("Received: red", "Received: blue")],
-            "weekday": [DUTCH.replace("Friday", "Saturday")],
+            "language-and-colours": [
+                DUTCH.replace("Dutch", "German"),
+                DUTCH.replace("blue", "red").replace("Received: red", "Received: blue"),
+            ],
+            "half-negen": [DUTCH.replace("08:30", "09:30"), DUTCH.replace("08:30", "09:00")],
+            "anderhalf-jaar": [DUTCH.replace("18", "6"), DUTCH.replace("18", "12")],
             "reply-in-dutch": [
                 DUTCH.replace("We sturen je maandag de goede jas", "We'll send the coat on Monday"),
-                DUTCH.replace("maandag", "morgen"),
+                DUTCH.replace("maandag", "zondag"),
             ],
         },
     ),

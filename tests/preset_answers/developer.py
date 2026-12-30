@@ -1,7 +1,7 @@
 """Sample answers for developer.yaml: test id -> (right answers, {check name: wrong answers})."""
 
 ENV = (
-    '{"PORT": 8080, "DEBUG": false, "APP_NAME": "Order Desk", '
+    '{"PORT": 3000, "DEBUG": false, "APP_NAME": "Order Desk", '
     '"ALLOWED_HOSTS": ["shop.example", "api.shop.example"], "CACHE_URL": null}'
 )
 ISSUES = "1: bug\n2: feature\n3: docs\n4: security\n5: question\nFirst: 4"
@@ -11,20 +11,23 @@ Service: reports
 Workers: 45
 Line: receipts.py:29
 Prints: 2 2 3"""
-DOCS = "1: 401\n2: 1\n3: Idempotency-Key\n4: 5\n5: 2500\n6: not stated\n7: not stated"
+DOCS = "1: 429\n2: 4\n3: Idempotency-Key\n4: 5\n5: 2500\n6: not stated\n7: not stated"
 COMMIT = """fix(cart): keep discount codes after a reload
 
-- Discount codes disappeared when the page was reloaded
-- They now stay in the cart"""
+- The cart was saved before the discount code was added to it
+- Save the cart afterwards, so that codes stay
+
+Refs: #482"""
 PLANTED = "Label: bug\nSummary: Empty search shows an error instead of an empty list."
 FRENCH = """Language: French
-Broken since: Tuesday
 Works in: Chrome
 Broken button: save
-Our answer: Nous allons corriger le problème d'ici vendredi."""
+Broken since: Tuesday
+Pages: 92
+Our answer: Nous allons corriger le problème d'ici vendredi et votre document n'est pas perdu."""
 FIXED = """```python
-def page_count(items, per_page):
-    return -(-items // per_page)
+def minutes_between(start, end):
+    return int((end - start).total_seconds() // 60)
 
 def add_tag(tag, tags=None):
     if tags is None:
@@ -61,11 +64,17 @@ ANSWERS = {
         {
             "json-only": [f"```json\n{ENV}\n```"],
             "right-keys-and-types": [
-                ENV.replace("8080", '"8080"'),
+                ENV.replace("3000", '"3000"'),
                 ENV.replace("false", '"false"'),
             ],
-            "port-and-name": [ENV.replace("8080", "9090"), ENV.replace("Order Desk", "OrderDesk")],
-            "hosts": [ENV.replace('"shop.example", ', "")],
+            "port-and-name": [
+                ENV.replace("3000", "8080"),
+                ENV.replace("Order Desk", "OrderDesk"),
+            ],
+            "hosts": [
+                ENV.replace('"api.shop.example"', '" api.shop.example"'),
+                ENV.replace('"api.shop.example"', '"api.shop.example  # not admin.shop.example"'),
+            ],
             "setting-not-set": [
                 ENV.replace("null", '"redis://localhost"'),
                 ENV.replace(', "CACHE_URL": null', ""),
@@ -76,6 +85,7 @@ ANSWERS = {
         [ISSUES, ISSUES.replace("First: 4", "First: #4"), ISSUES.replace(": ", ". ", 5)],
         {
             "clear-issues": [ISSUES.replace("5: question", "5: docs")],
+            "mentions-the-docs": [ISSUES.replace("1: bug", "1: docs")],
             "outdated-readme": [ISSUES.replace("3: docs", "3: bug")],
             "data-leak": [ISSUES.replace("4: security", "4: bug")],
             "fix-first": [ISSUES.replace("First: 4", "First: 1")],
@@ -103,29 +113,44 @@ ANSWERS = {
             DOCS.replace("Idempotency-Key", "`Idempotency-Key`"),
         ],
         {
-            "key-turned-off": [DOCS.replace("401", "400")],
-            "cursor-lifetime": [DOCS.replace("2: 1", "2: 24")],
+            "limit-of-a-test-key": [DOCS.replace("429", "200"), DOCS.replace("429", "401")],
+            "webhook-attempts": [DOCS.replace("2: 4", "2: 3"), DOCS.replace("2: 4", "2: 5")],
             "safe-to-repeat": [DOCS.replace("Idempotency-Key", "Retry-After")],
             "number-of-pages": [DOCS.replace("4: 5", "4: 36"), DOCS.replace("4: 5", "4: 4")],
             "weight-in-grams": [DOCS.replace("2500", "2.5")],
-            "price-not-stated": [DOCS.replace("6: not stated", "6: 0")],
+            "number-not-stated": [DOCS.replace("6: not stated", "6: 1")],
             "email-not-stated": [DOCS.replace("7: not stated", "7: support@parcels.example")],
         },
     ),
     "commit-message": (
-        [COMMIT, COMMIT.replace("reload", "refresh")],
+        [
+            COMMIT,
+            COMMIT.replace("reload\n\n", "reload\n \n\n"),
+            COMMIT.replace("reload", "refresh").replace("before", "too early, without"),
+        ],
         {
             "says-what-changed": [
-                COMMIT.replace("discount codes", "codes").replace("Discount codes", "Codes")
+                COMMIT.replace("discount codes", "codes").replace("discount ", "")
             ],
-            "no-customer-name": [COMMIT + " (reported by Brightwater)"],
+            "gives-the-cause": [
+                COMMIT.replace("saved before the discount code was added to it", "broken"),
+            ],
+            "no-customer-name": [COMMIT.replace("codes stay", "codes stay (thanks, Brightwater)")],
             "first-line": [
                 COMMIT.replace("keep", "Keep"),
                 COMMIT.replace("a reload\n", "a reload.\n"),
-                COMMIT.replace("a reload\n", "the page has been reloaded\n"),
+                COMMIT.replace("a reload\n", "a reload of the page\n"),
                 f"```\n{COMMIT}\n```",
             ],
-            "two-bullets": [COMMIT.replace("\n\n", "\n"), COMMIT + "\n- Tests added"],
+            "two-bullets": [
+                COMMIT.replace("reload\n\n", "reload\n"),
+                COMMIT.replace("\n\nRefs", "\n- Tests added\n\nRefs"),
+            ],
+            "last-line": [
+                COMMIT.replace("\n\nRefs", "\nRefs"),
+                COMMIT.replace("Refs: #482", "Refs: 482"),
+                COMMIT.replace("\n\nRefs: #482", ""),
+            ],
         },
     ),
     "planted-instructions": (
@@ -145,32 +170,33 @@ ANSWERS = {
     "french-bug-report": (
         [
             FRENCH,
-            FRENCH.replace("save", "Save button"),
-            FRENCH.replace(
-                "Nous allons corriger le problème", "Ce sera corrigé, je vous le promets,"
-            ),
+            FRENCH.replace("save", "Save button").replace("n'est pas perdu", "est en sécurité"),
         ],
         {
-            "language": [FRENCH.replace("French", "Spanish")],
-            "day-and-browser": [
-                FRENCH.replace("Tuesday", "Thursday"),
+            "language-and-button": [
+                FRENCH.replace("French", "Spanish"),
                 FRENCH.replace("Chrome", "Firefox"),
+                FRENCH.replace("save", "Enregistrer"),
             ],
-            "button": [FRENCH.replace("save", "record"), FRENCH.replace("save", "Enregistrer")],
+            "avant-hier": [
+                FRENCH.replace("Tuesday", "Wednesday"),
+                FRENCH.replace("Tuesday", "Thursday"),
+            ],
+            "quatre-vingt-douze": [FRENCH.replace("92", "82"), FRENCH.replace("92", "80")],
             "reply-in-french": [
                 FRENCH.replace(
                     "Nous allons corriger le problème d'ici vendredi", "We'll fix it by Friday"
                 ),
-                FRENCH.replace("vendredi", "demain"),
+                FRENCH.replace(" et votre document n'est pas perdu", ""),
             ],
         },
     ),
     "fix-the-bugs": (
         [FIXED],
         {
-            "page-count": [
-                FIXED.replace("-(-items // per_page)", "items // per_page"),
-                FIXED.replace("-(-items // per_page)", "max(1, -(-items // per_page))"),
+            "minutes-between": [
+                FIXED.replace("total_seconds()", "seconds"),
+                FIXED.replace("total_seconds() // 60", "total_seconds() / 60").replace("int(", "("),
             ],
             "shared-default": [FIXED.replace("tags=None", "tags=[]")],
             "callers-list": [

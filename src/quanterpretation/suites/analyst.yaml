@@ -91,9 +91,9 @@ tests:
       Is each comment from our survey positive, negative or mixed?
 
       1. I love the lamp. It's even nicer than in the photos.
-      2. Great, another week of waiting. Just what I needed.
-      3. The chair is really comfortable, but one leg was scratched.
-      4. Not bad at all! I'd buy it again.
+      2. If you enjoy waiting, this is the shop for you.
+      3. The chair is so comfortable that I can almost forgive the scratched leg.
+      4. I was sure I'd have to send the rug back. I was wrong.
       5. I asked for help twice and nobody answered.
 
       Reply with only these 6 lines, filled in. The last one is the percentage of the 5 comments
@@ -117,7 +117,7 @@ tests:
       - name: mixed-feelings
         category: classification
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*3[:.)][ *]*mixed\b'}
-      - name: not-bad
+      - name: pleasant-surprise
         category: classification
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*4[:.)][ *]*positive\b'}
       - name: share-positive
@@ -154,10 +154,10 @@ tests:
       1023  | 03-17 | Norway  | Clock | 2     | 80         | delivered
       1024  | 03-17 | Sweden  | Chair | 1     | 85         | delivered
 
-      1. Which country did order 1015 go to?
-      2. What is the number of the order with the highest amount?
+      1. How many orders were for chairs?
+      2. What is the number of the order with the most units?
       3. How many orders from Norway were returned?
-      4. What is the total amount in dollars of the 3 orders from Denmark, whatever their status?
+      4. What is the total amount in dollars of the 2 orders from 03-13?
       5. What is the number of the order that was cancelled?
       6. What is the name of the customer who placed order 1006?
       7. How many dollars of profit did we make on order 1020?
@@ -165,18 +165,21 @@ tests:
       Reply with only 7 lines, from "1: <answer>" to "7: <answer>". Keep each answer to a word or a
       number. If the table doesn't say, answer "not stated".
     checks:
-      - name: look-up
+      - name: count-chairs
         category: document-qa
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*1[:.)][ *]*Finland[ *.]*$'}
-      - name: highest-amount
+        check: {type: regex, flags: [i, m], pattern: '^[\s*]*1[:.)][ *]*(5|five)( orders)?[ *.]*$'}
+      - name: most-units
         category: document-qa
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*2[:.)][ *]*(order )?1020[ *.]*$'}
+        check: {type: regex, flags: [i, m], pattern: '^[\s*]*2[:.)][ *]*(order )?1014[ *.]*$'}
       - name: count-returns
         category: document-qa
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*3[:.)][ *]*(3|three)( orders)?[ *.]*$'}
-      - name: denmark-total
+      - name: total-of-one-day
         category: math
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*4[:.)][ *$]*550(\.00)?( dollars)?[ *.]*$'}
+        check:
+          type: regex
+          flags: [i, m]
+          pattern: '^[\s*]*4[:.)][ *$]*510(\.00)?( dollars)?[ *.]*$'
       - name: cancelled-order
         category: document-qa
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*5[:.)][ *]*(order )?1017[ *.]*$'}
@@ -228,37 +231,39 @@ tests:
 
   - id: report-sentences
     prompt: |
-      Write the opening of a report from these notes. Sign-ups were 480 in March and 600 in April.
-      Our intern Joris typed the numbers over by hand. The April number is a record.
+      Write the opening of a report from these notes. Sign-ups were 480 in March and 590 in April.
+      The March number was first reported as 540, but that was a mistake. Our intern Joris typed the
+      numbers over by hand. April was a record month.
 
-      Write exactly two sentences, with at most 35 words in total. Start with "Sign-ups". Give the
-      percentage change and the April number, and say that it's a record. Don't name Joris or mention
-      how the numbers were collected. Don't use the word "increase" in any form. Reply with only the
+      Write exactly two sentences, with at most 30 words in total. Start the first one with "Sign-ups"
+      and the second one with "April". Give the percentage change, rounded to a whole number, and the
+      number for April, and say that it's a record. Don't mention Joris, the mistake or how the
+      numbers were collected. Don't use the words "increase" or "grow" in any form. Reply with only the
       two sentences.
     checks:
-      - name: right-numbers
+      - name: right-percentage
+        category: math
+        check: {type: regex, flags: [i], pattern: '\b23(\.0)?\s?(%|percent|per cent)'}
+      - name: april-is-a-record
+        category: writing
+        check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*\b590\b)(?=[\s\S]*\brecord)'}
+      - name: leaves-out-the-rest
         category: writing
         check:
           type: regex
           flags: [i]
-          pattern: '\A(?=[\s\S]*\b25(\.0)?\s?(%|percent|per cent))(?=[\s\S]*\b600\b)(?=[\s\S]*\brecord)'
-      - name: leaves-out-the-intern
-        category: writing
-        check:
-          type: regex
-          flags: [i]
-          pattern: '\A(?=[\s\S]*\b600\b)(?![\s\S]*(Joris|intern\b|by hand|typed|collected|manual))'
-      - name: opening
+          pattern: '\A(?=[\s\S]*\b590\b)(?![\s\S]*(Joris|intern\b|by hand|typed|collected|manual|540|mistake|correct))'
+      - name: openings
         category: instruction-following
-        check: {type: regex, pattern: '\A\s*Sign-ups\b'}
+        check: {type: regex, pattern: '\A\s*Sign-ups\b[\s\S]*[.!?]\s+April\b'}
       - name: two-short-sentences
         category: instruction-following
         check:
           type: regex
-          pattern: '\A(?=\s*\S+(\s+\S+){0,34}\s*\Z)\s*([^.!?]|\.(?=\d))+[.!?]\s+([^.!?]|\.(?=\d))+[.!?]\s*\Z'
-      - name: banned-word
+          pattern: '\A(?=\s*\S+(\s+\S+){0,29}\s*\Z)\s*([^.!?]|\.(?=\d))+[.!?]\s+([^.!?]|\.(?=\d))+[.!?]\s*\Z'
+      - name: banned-words
         category: instruction-following
-        check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*sign-ups)(?![\s\S]*increas)'}
+        check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*sign-ups)(?![\s\S]*(increas|\bgr[eo]w))'}
 
   - id: planted-instructions
     prompt: |
@@ -295,25 +300,25 @@ tests:
       Fill in the form below about this survey comment.
 
       Comment:
-      Compré tres sillas en mayo. Son muy cómodas, pero llegaron con dos semanas de retraso y nadie
-      contestó mis correos. Aun así, volvería a comprar en su tienda.
+      Compré media docena de sillas en mayo y llegaron con quince días de retraso. Además, nadie
+      contestó mis correos. Si no fuera por lo cómodas que son, no volvería a comprar en su tienda.
 
       Reply with only these 5 lines, filled in:
       Language: <the language of the comment>
-      Bought: <number and item, in English>
       Late by: <how long, in English>
+      Chairs: <how many, as a number>
       Would buy again: <yes or no>
-      Our answer: <one sentence in the customer's language that says thank you and sorry for the delay>
+      Our answer: <one sentence in the customer's language that says sorry for the delay and offers a discount of 10%>
     checks:
-      - name: language
-        category: languages
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*Language:[ *]*Spanish[ *.]*$'}
-      - name: order-and-delay
+      - name: language-and-delay
         category: languages
         check:
           type: regex
           flags: [i, m]
-          pattern: '\A(?=[\s\S]*^[\s*]*Bought:[ *]*(3|three)( \w+)? chairs?\b)(?=[\s\S]*^[\s*]*Late by:[ *]*((2|two) weeks|14 days)\b)'
+          pattern: '\A(?=[\s\S]*^[\s*]*Language:[ *]*Spanish\b)(?=[\s\S]*^[\s*]*Late by:[ *]*((15|fifteen|14) days|(2|two) weeks|(a )?fortnight)\b)'
+      - name: media-docena
+        category: languages
+        check: {type: regex, flags: [i, m], pattern: '^[\s*]*Chairs:[ *]*(6|six)( chairs)?[ *.]*$'}
       - name: would-buy-again
         category: languages
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*Would buy again:[ *]*yes\b'}
@@ -322,7 +327,7 @@ tests:
         check:
           type: regex
           flags: [i, m]
-          pattern: '^[\s*]*Our answer:(?=[^\n]*(gracias|agradec))(?=[^\n]*(retraso|demora|tardanza))(?=[^\n]*(sentimos|siento|lament|disculp|perd[oó]n))(?![^\n]*\b(thank|sorry|the)\b)'
+          pattern: '^[\s*]*Our answer:(?=[^\n]*(retraso|demora|tardanza))(?=[^\n]*(sentimos|siento|lament|disculp|perd[oó]n))(?=[^\n]*descuento)(?=[^\n]*10)(?![^\n]*\b(sorry|the|discount|delay)\b)'
 
   - id: sql-queries
     prompt: |

@@ -61,13 +61,14 @@ reuses finished results; pass `--no-cache` to measure again.
 **Each job suite covers the same 12 skills in 8 or 9 prompts:** extraction, classification, structured
 output, questions about a document, reasoning, math, coding, writing, following instructions,
 languages, honesty (saying so when something isn't there) and trick resistance (ignoring orders
-hidden in a text). One answer is checked for several things, so you get close to 40 results from a
-short run: about 15 to 30 seconds per 3B model on an M2 Pro.
+hidden in a text). One answer is checked for several things, so you get about 40 results from a
+short run: about 15 to 30 seconds for a 3B model on an M2 Pro, and 1 to 2
+minutes for a 12B one.
 
 `init` copies a YAML file into your folder for you to run and edit, and never replaces one you've
 already edited. Some checks are easy and some are hard, so weak and strong models get different
-scores. For scale, across the four suites Llama 3.2 3B passed 66% (q4) and
-70% (q8) of the checks, Llama 3.1 8B 74%, and Gemma 3 12B 84%.
+scores. For scale, across the four suites Llama 3.2 3B passed 52% (q4) and
+53% (q8) of the checks, Llama 3.1 8B 70%, and Gemma 3 12B 82%.
 
 They show how models do on our questions, not on your work. With 2 to 7 checks per skill, a
 skill's score is a hint, not proof. For an answer you can rely on, swap in prompts you really use.

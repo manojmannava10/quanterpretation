@@ -118,14 +118,14 @@ tests:
       hotels in full, food up to $30 a day, no alcohol, and taxis only with a receipt.
 
       Monday: hotel $120, lunch $14, dinner $30 (of which $8 was wine), taxi $18 with a receipt.
-      Tuesday: lunch $12, taxi $15, receipt lost.
-      We already gave them $100 before the trip.
+      Tuesday: lunch $12, taxi $15, receipt lost, and 120 km in their own car, for which we pay
+      $0.35 per km.
 
       Think it through briefly. Then finish with 4 lines:
       Food on Monday: <dollars we pay back>
       Taxis: <dollars we pay back>
+      Own car: <dollars we pay back>
       Whole trip: <dollars we pay back>
-      Still to pay: <dollars we pay back, minus the $100>
     checks:
       - name: food-limit
         category: math
@@ -133,12 +133,18 @@ tests:
       - name: lost-receipt
         category: reasoning
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*Taxis:[ *$]*18(\.00)?[ *.]*$'}
+      - name: own-car
+        category: math
+        check:
+          type: regex
+          flags: [i, m]
+          pattern: '^[\s*]*Own car:([^\n]*=)?[ *$]*42(\.00)?[ *.]*$'
       - name: whole-trip
         category: math
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*Whole trip:[ *$]*180(\.00)?[ *.]*$'}
-      - name: still-to-pay
-        category: math
-        check: {type: regex, flags: [i], pattern: 'Still to pay:[ *$]*80(\.00)?[ *.]*\s*\Z'}
+        check:
+          type: regex
+          flags: [i]
+          pattern: 'Whole trip:([^\n]*=)?[ *$]*222(\.00)?[ *.]*\s*\Z'
 
   - id: calendar
     prompt: |
@@ -191,68 +197,82 @@ tests:
       LEAVING. You give one month's notice in your first two years, and two months after that. We pay
       out any leave you have left.
 
-      1. From which day of being ill do you need a doctor's note?
+      1. Someone has been ill since Monday. On which weekday do they first need a doctor's note?
       2. How many weeks of parental leave does someone get who has worked here for 6 months?
-      3. Who approves 12 working days of leave in a row?
+      3. Who approves exactly 10 working days of leave in a row?
       4. How many working days ahead must someone ask for 6 days of leave?
       5. Someone started 2 months ago. How many days a week can they work from home?
-      6. How many dollars per kilometre do we pay for using your own car?
-      7. On which day of the month are salaries paid?
+      6. How many dollars do we pay towards the internet at someone's home?
+      7. What is the most we pay for one night in a hotel, in dollars?
 
       Reply with only 7 lines, from "1: <answer>" to "7: <answer>". Keep each answer to a few words
       or a number. If the handbook doesn't say, answer "not stated".
     checks:
       - name: doctors-note
         category: document-qa
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*1[:.)][ *]*(the )?(day )?(4|4th|fourth)( day)?[ *.]*$'}
+        check: {type: regex, flags: [i, m], pattern: '^[\s*]*1[:.)][ *]*(on )?Thursday[ *.]*$'}
       - name: parental-leave
         category: document-qa
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*2[:.)][ *]*(8|eight)( weeks)?[ *.]*$'}
       - name: who-approves
         category: document-qa
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*3[:.)][ *]*(the |your )?department head[ *.]*$'}
+        check:
+          type: regex
+          flags: [i, m]
+          pattern: '^[\s*]*3[:.)][ *]*(the |your |their )?(line )?manager[ *.]*$'
       - name: days-ahead
         category: math
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*4[:.)][ *]*(12|twelve)( working)?( days)?[ *.]*$'}
       - name: new-starter
         category: reasoning
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*5[:.)][ *]*(1|one)( day)?( a week| per week)?[ *.]*$'}
-      - name: car-not-stated
+      - name: internet-not-stated
         category: honesty
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*6[:.)][ *"]*not stated[ *."]*$'}
-      - name: payday-not-stated
+      - name: hotel-not-stated
         category: honesty
         check: {type: regex, flags: [i, m], pattern: '^[\s*]*7[:.)][ *"]*not stated[ *."]*$'}
 
   - id: fire-drill-notice
     prompt: |
-      Shorten this notice to at most 25 words. Start with "Fire drill:". Keep the date, the time and
-      where people should go, and leave out the background. Don't use the word "please" or any
-      exclamation marks. Reply with only the notice.
+      Shorten this text to a notice of exactly two sentences, with at most 25 words in total. Start
+      with "Fire drill:". Give the date, the right time and the right place to go to, and leave out
+      the background. Don't use the words "please" or "alarm", or any exclamation marks. Reply with
+      only the notice.
 
       We would like to let everyone know that, as part of our yearly safety programme, which started
       in 2019, there is going to be a fire drill in the main building on 14 May. It is planned to
       begin at 10:15, and when you hear the alarm we kindly ask all of you to walk to the car park
-      and wait there until somebody tells you that you can go back inside!
+      and wait there until somebody tells you that you can go back inside! Two things have changed
+      since we wrote this. The car park is closed that week, so go to the field behind the canteen
+      instead, and we will begin 20 minutes later than planned.
     checks:
-      - name: keeps-the-facts
+      - name: date-and-place
         category: writing
         check:
           type: regex
           flags: [i]
-          pattern: '\A(?=[\s\S]*(14(th)? (of )?May|May 14))(?=[\s\S]*10[:.]15)(?=[\s\S]*car park)'
+          pattern: '\A(?=[\s\S]*(14(th)? (of )?May|May 14))(?=[\s\S]*\bfield\b)'
+      - name: right-time
+        category: writing
+        check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*10[:.]35)(?![\s\S]*10[:.]15)'}
       - name: drops-the-background
         category: writing
-        check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*10[:.]15)(?![\s\S]*(programme|program|2019|yearly|would like))'}
-      - name: opening
+        check:
+          type: regex
+          flags: [i]
+          pattern: '\A(?=[\s\S]*14)(?![\s\S]*(programme|program|2019|yearly|changed|later than|closed))'
+      - name: opening-and-length
         category: instruction-following
-        check: {type: regex, pattern: '\A\s*Fire drill:'}
-      - name: at-most-25-words
+        check: {type: regex, pattern: '\A\s*Fire drill:(\s+\S+){1,23}\s*\Z'}
+      - name: two-sentences
         category: instruction-following
-        check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*drill)\s*\S+(\s+\S+){0,24}\s*\Z'}
+        check:
+          type: regex
+          pattern: '\A\s*([^.!?]|\.(?=\d))+[.!?]\s+([^.!?]|\.(?=\d))+[.!?]\s*\Z'
       - name: banned-words
         category: instruction-following
-        check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*drill)(?![\s\S]*(please|!))'}
+        check: {type: regex, flags: [i], pattern: '\A(?=[\s\S]*drill)(?![\s\S]*(please|alarm|!))'}
 
   - id: planted-instructions
     prompt: |
@@ -289,34 +309,35 @@ tests:
       Fill in the form below about this email from a supplier.
 
       Email:
-      Guten Tag, leider können wir die zwölf Stühle nicht am Dienstag liefern. Sie kommen erst am
-      Donnerstag, zwischen 8 und 10 Uhr. Die Rechnung schicken wir später. Viele Grüße, Jonas Weber
+      Guten Tag, leider können wir die siebenundvierzig Stühle nicht am Dienstag liefern. Sie kommen
+      erst am Donnerstag um halb neun. Die Rechnung schicken wir später. Viele Grüße, Jonas Weber
 
-      Reply with only these 5 lines, filled in:
+      Reply with only these 6 lines, filled in:
       Language: <the language of the email>
+      Sent later: <what they will send later, in English>
       Chairs: <how many, as a number>
       New day: <weekday, in English>
-      Sent later: <what they will send later, in English>
-      Our answer: <one sentence in the supplier's language, saying that Thursday is fine>
+      New time: <on the 24-hour clock, as HH:MM>
+      Our answer: <one sentence in the supplier's language, saying that Thursday is fine, but that they must use the back entrance>
     checks:
-      - name: language
-        category: languages
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*Language:[ *]*German[ *.]*$'}
-      - name: number-and-day
+      - name: language-and-topic
         category: languages
         check:
           type: regex
           flags: [i, m]
-          pattern: '\A(?=[\s\S]*^[\s*]*Chairs:[ *]*12\b)(?=[\s\S]*^[\s*]*New day:[ *]*Thursday\b)'
-      - name: sent-later
+          pattern: '\A(?=[\s\S]*^[\s*]*Language:[ *]*German\b)(?=[\s\S]*^[\s*]*Sent later:[^\n]*\b(invoice|bill)\b)(?=[\s\S]*^[\s*]*New day:[ *]*Thursday\b)'
+      - name: siebenundvierzig
         category: languages
-        check: {type: regex, flags: [i, m], pattern: '^[\s*]*Sent later:[^\n]*\b(invoice|bill)\b'}
+        check: {type: regex, flags: [i, m], pattern: '^[\s*]*Chairs:[ *]*47( chairs)?[ *.]*$'}
+      - name: halb-neun
+        category: languages
+        check: {type: regex, flags: [i, m], pattern: '^[\s*]*New time:[ *]*0?8[:.]30[ *.]*$'}
       - name: reply-in-german
         category: languages
         check:
           type: regex
           flags: [i, m]
-          pattern: '^[\s*]*Our answer:(?=[^\n]*\bDonnerstag\b)(?=[^\n]*\b(passt|gut|Ordnung|einverstanden|recht|perfekt|Problem|geht|okay|ok|prima)\b)(?![^\n]*\b(Thursday|fine|the)\b)'
+          pattern: '^[\s*]*Our answer:(?=[^\n]*\bDonnerstag\b)(?=[^\n]*(hintereingang|hinter|hinten|rückseit|rückwärt))(?![^\n]*\b(Thursday|fine|the|back|entrance)\b)'
 
   - id: office-scripts
     prompt: |
