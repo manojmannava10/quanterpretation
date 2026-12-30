@@ -165,7 +165,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 
 <section>
   <h2>Leaderboard</h2>
-  <p class="sub"><span class="star">★</span> marks the best trade-offs. Speeds are medians. The small print under time is the fastest and slowest answer.{% if summaries | selectattr('thought') | list %} A thinking model's first token is the start of its thinking; the small print says how long it thought before answering.{% endif %}{% if summaries | selectattr('memory_estimated') | list %} “File size” means llama.cpp didn't report memory use, so it shows the model file's size. The context needs more on top.{% endif %}{% if too_close %} “Gap could be luck” means there are too few checks to be sure the top model is really better.{% endif %}</p>
+  <p class="sub"><span class="star">★</span> marks the best trade-offs. Speeds are medians. The small print under time is the fastest and slowest answer.{% if summaries | selectattr('thought') | list %} A thinking model's first token is the start of its thinking; the small print says how long it thought before answering.{% endif %}{% if summaries | selectattr('memory_estimated', 'equalto', 2) | list %} “Estimate” means llama.cpp didn't report memory use, so it was worked out from the model file: weights, the memory for the server's context, and working space.{% endif %}{% if summaries | selectattr('memory_estimated', 'equalto', 1) | list %} “File size” means llama.cpp didn't report memory use and the model file couldn't be read from here, so it shows the file's size. The context needs more on top.{% endif %}{% if too_close %} “Gap could be luck” means there are too few checks to be sure the top model is really better.{% endif %}</p>
   <div class="scroll">
   <table id="leaderboard">
     <thead><tr>
@@ -183,7 +183,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
         <td class="n" data-v="{{ s.median_tokens_per_s if s.median_tokens_per_s is not none else '' }}">{{ s.median_tokens_per_s | num('.1f') }}</td>
         <td class="n" data-v="{{ s.median_ttft_s if s.median_ttft_s is not none else '' }}">{{ s.median_ttft_s | num('.2f', ' s') }}{% if s.median_thinking_s is not none %}<small>thinks {{ s.median_thinking_s | num('.1f', ' s') }}</small>{% endif %}</td>
         <td class="n" data-v="{{ s.median_latency_s if s.median_latency_s is not none else '' }}">{{ s.median_latency_s | num('.2f', ' s') }}{% if s.latency_range_s %}<small>{{ s.latency_range_s[0] | num }}–{{ s.latency_range_s[1] | num('.2f', ' s') }}</small>{% endif %}</td>
-        <td class="n" data-v="{{ s.memory_bytes if s.memory_bytes is not none else '' }}">{{ (s.memory_bytes / 1e9 if s.memory_bytes else none) | num('.1f', ' GB') }}{% if s.memory_estimated %}<small>file size</small>{% endif %}</td>
+        <td class="n" data-v="{{ s.memory_bytes if s.memory_bytes is not none else '' }}">{{ (s.memory_bytes / 1e9 if s.memory_bytes else none) | num('.1f', ' GB') }}{% if s.memory_estimated == 1 %}<small>file size</small>{% elif s.memory_estimated == 2 %}<small>estimate</small>{% endif %}</td>
         <td class="n" data-v="{{ s.consistency if s.consistency is not none else '' }}">{{ (s.consistency * 100 if s.consistency is not none else none) | num('.0f', '%') }}</td>
       </tr>
     {% endfor %}
@@ -396,7 +396,7 @@ function drawChart() {
       `<b>${p.x.toFixed(2)} s</b> per answer<br>` +
       `<b>${shown(p.correct_per_min, 1, "")}</b> correct per minute<br>` +
       `<b>${shown(p.tokens_per_s, 1, "")}</b> tokens per second<br>` +
-      `<b>${shown(p.memory_gb, 1, " GB")}</b> ${p.memory_estimated ? "file size" : "memory"}`),
+      `<b>${shown(p.memory_gb, 1, " GB")}</b> ${["memory", "file size", "memory (estimate)"][p.memory_estimated] || "memory"}`),
     hoverinfo: "text",
   });
   const best = points.filter((p) => p.frontier).sort((a, b) => a.x - b.x || a.y - b.y);

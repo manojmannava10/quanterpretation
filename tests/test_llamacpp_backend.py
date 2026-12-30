@@ -9,8 +9,16 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from quanterpretation.backends.base import BackendError, BackendUnavailable, GenOptions
+from quanterpretation.backends.base import (
+    ESTIMATED,
+    FILE_SIZE,
+    BackendError,
+    BackendUnavailable,
+    GenOptions,
+)
 from quanterpretation.backends.llamacpp import LlamaCppBackend
+from quanterpretation.gguf import estimate, read_shape
+from tests.test_gguf import llama, write_gguf
 
 URL = "http://localhost:8080"
 CHAT = f"{URL}/v1/chat/completions"
@@ -43,6 +51,10 @@ def stream(*events: dict) -> httpx.Response:
 @pytest.fixture
 def server(respx_mock):
     respx_mock.get(f"{URL}/v1/models").respond(json=model_list())
+    # A path on the server's machine, which isn't this one.
+    respx_mock.get(f"{URL}/props").respond(
+        json={"model_path": "/srv/models/m.gguf", "total_slots": 4, "build_info": "b1"}
+    )
     return respx_mock
 
 
@@ -89,8 +101,23 @@ def test_generate(server):
     assert 0 <= result.ttft_s <= result.total_s
     assert result.thinking_s is None and result.load_s is None
     assert "chat_template_kwargs" not in body  # the model's default
-    # llama-server doesn't report memory use, so the file size stands in, marked as a guess.
-    assert (result.memory_bytes, result.memory_estimated) == (2011539712, True)
+    # llama-server doesn't report memory use. The file isn't on this machine, so its size
+    # stands in, marked as such.
+    assert (result.memory_bytes, result.memory_estimated) == (2011539712, FILE_SIZE)
+
+
+def test_memory_is_estimated_from_the_file_when_it_is_on_this_machine(respx_mock, tmp_path):
+    path = write_gguf(tmp_path / "m.gguf", llama(), weights=5000)
+    respx_mock.get(f"{URL}/v1/models").respond(json=model_list(str(path), n_ctx=4096))
+    props = respx_mock.get(f"{URL}/props").respond(json={"model_path": str(path), "total_slots": 4})
+    respx_mock.post(CHAT).mock(side_effect=lambda _: stream(event("ok", finish="stop"), FINAL))
+    backend = LlamaCppBackend()
+    for _ in range(2):
+        result = backend.generate("m", "x", None, GenOptions())
+    expected = estimate(read_shape(path), 4096).total
+    assert (result.memory_bytes, result.memory_estimated) == (expected, ESTIMATED)
+    assert expected - path.stat().st_size >= 512 * 2**20  # the KV cache is in it
+    assert props.call_count == 1  # the file is read once
 
 
 @pytest.mark.parametrize("think", [False, True])

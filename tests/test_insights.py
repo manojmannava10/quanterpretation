@@ -34,11 +34,15 @@ def test_picks_the_most_accurate_model_that_fits(limit, expected):
     assert (best.model if best else None) == expected
 
 
-def test_a_file_size_is_not_passed_off_as_a_measurement():
-    rows = model("solo", "1", gb=4.9, memory_estimated=True)
+@pytest.mark.parametrize(
+    ("kind", "how"),
+    [(1, "(its file size; the context needs more)"), (2, "(estimated from the model file)")],
+)
+def test_an_estimate_is_not_passed_off_as_a_measurement(kind, how):
+    rows = model("solo", "1", gb=4.9, memory_estimated=kind)
     assert describe_best(summarise(rows)) == (
-        "Use solo. It passed 100% of its checks, takes 1.00 s per answer and uses about 4.9 GB "
-        "(its file size; the context needs more)."
+        f"Use solo. It passed 100% of its checks, takes 1.00 s per answer and uses about 4.9 GB "
+        f"{how}."
     )
 
 

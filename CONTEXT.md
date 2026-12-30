@@ -90,6 +90,7 @@ quanterpretation/
 │   ├── runner.py         # loops models × tests × repeats, warm-up, timing
 │   ├── metrics.py        # aggregation, quality-per-minute, Pareto frontier
 │   ├── insights.py       # best model within a memory limit, quant ladder
+│   ├── gguf.py           # memory a GGUF model needs, from its header
 │   ├── store.py          # SQLite schema + read/write
 │   ├── environment.py    # machine specs saved with each run
 │   ├── backends/
@@ -128,7 +129,7 @@ class GenerationResult:
     tokens_per_s: float         # output_tokens / generation time
     memory_bytes: int | None    # model memory footprint if available
     thinking_s: float | None    # first thinking token to first answer token; None = didn't think
-    memory_estimated: bool      # memory_bytes is the model file's size (llama.cpp)
+    memory_estimated: int       # 0: measured, 1: the model file's size, 2: estimated from the file
     raw: dict                   # backend's raw response for debugging
 
 class Backend(Protocol):
@@ -171,7 +172,14 @@ Default base URL `http://localhost:11434`. **Verify field names against current 
 - A server usually hosts one model, so each server URL is one model. `--url` takes several, separated by commas. All of them stay loaded during the run.
 - The server fixes the context size when it starts, so `run` checks it against the suite's `num_ctx` first.
 - Thinking arrives as `delta.reasoning_content` before `delta.content`. `think` is sent as `chat_template_kwargs: {"enable_thinking": ...}`, which some templates ignore (§9.5).
-- Memory use isn't reported, so the model file's size from `/v1/models` stands in, marked as an estimate everywhere it's shown. The context needs more on top.
+- Memory use isn't reported, so it's estimated from the model file (`gguf.py`): `/props` gives `model_path` and `total_slots`, and the context is `/v1/models`' `n_ctx`. If the file isn't on this machine, the file size from `/v1/models` stands in. Either way it's marked as an estimate everywhere it's shown.
+
+### Memory estimates (`gguf.py`, `estimate` command)
+- Read only the GGUF header: architecture, `block_count`, `attention.head_count(_kv)`, `key_length`/`value_length` (default: `embedding_length / head_count`), `sliding_window`. Tokenizer arrays are skipped.
+- Total = file size (the weights) + KV cache + working space.
+- KV cache per layer = context × KV heads × (key + value length) × 2 bytes (f16). Sliding-window layers hold `min(context, window × slots + 512)` tokens. Where the file doesn't mark which layers slide, use the known pattern (Gemma 3: one in six is global, Gemma 2: one in two, Cohere 2: one in four); for any other model, count every layer in full, which overestimates.
+- Working space ≈ 128 MiB + 24 KiB per token of context: a rough rule measured on Metal.
+- Checked against llama-server b13368's log for Llama 3.1 8B, Llama 3.2 3B (q4, q8), Qwen 3 8B and Gemma 3 12B: the KV cache is exact, and the total is within 2% from 4k to 32k of context.
 
 ---
 
@@ -339,6 +347,7 @@ quanterpretation report [RUN_ID] [--out report.html] [--open]   # default: lates
                           [--max-memory GB]     # best model within a limit
 quanterpretation compare RUN_A RUN_B            # e.g. same suite, different machines
                           [--db PATH] [--db-b PATH]   # --db-b: RUN_B's file, if it's another one
+quanterpretation estimate MODEL [--context N] [--slots N]  # memory from a .gguf or Ollama model
 quanterpretation init [PRESET]                  # copy a ready-made suite into cwd (default: starter)
 ```
 

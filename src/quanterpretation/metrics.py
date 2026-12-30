@@ -30,7 +30,7 @@ class ModelSummary:
     latency_range_s: tuple[float, float] | None  # fastest and slowest answer
     median_load_s: float | None  # measured during warm-ups
     memory_bytes: int | None
-    memory_estimated: bool  # memory_bytes is the model file's size (llama.cpp)
+    memory_estimated: int  # how memory_bytes was found (backends.base: MEASURED, FILE_SIZE...)
     correct_per_min: float | None
     consistency: float | None  # share of repeated checks whose verdict never changed
     flaky_tests: tuple[str, ...]
@@ -138,7 +138,7 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
         latency_range_s=(min(times), max(times)) if times else None,
         median_load_s=_median([r.load_s for r in rows]),
         memory_bytes=max((r.memory_bytes for r in ok if r.memory_bytes), default=None),
-        memory_estimated=any(r.memory_estimated for r in ok if r.memory_bytes),
+        memory_estimated=max((r.memory_estimated for r in ok if r.memory_bytes), default=0),
         correct_per_min=correct_per_minute(rows),
         consistency=consistency,
         flaky_tests=flaky,

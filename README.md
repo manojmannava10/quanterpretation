@@ -164,11 +164,27 @@ quanterpretation run starter.yaml --all --backend llamacpp \
 
 - All the servers' models stay in memory during the run. If they don't fit together, test them one at
   a time.
-- llama.cpp doesn't report memory use, so the memory column shows the model file's size, marked
-  `~` in the terminal and "file size" in the report. The context needs more memory on top.
+- llama.cpp doesn't report memory use, so it's estimated from the model file: the weights, the
+  KV cache for the server's context (`-c`), and working space. It's marked `~` in the terminal and
+  "estimate" in the report. If the server runs on another machine, the file can't be read, so
+  only the file's size is shown ("file size"), and the context needs more on top.
 - `--no-think` sends `enable_thinking: false` to the chat template. Some models ignore it; then
   start the server with `--reasoning-budget 0`.
 - To `compare` with an Ollama run, start the server with the same model name: `--alias NAME`.
+
+## How much memory will a model need?
+
+```sh
+quanterpretation estimate model-q4_K_M.gguf          # a GGUF file
+quanterpretation estimate llama3.1:8b --context 8192 # or an Ollama model
+```
+
+This reads the model file and shows the memory llama.cpp needs at different context sizes:
+the weights, the KV cache (the model's memory of the conversation, which grows with the
+context), and working space. Nothing is loaded, so it's instant. The weights and KV cache come
+straight from the file and match llama-server's own figures. Working space is a rough rule, so
+the total can be off by a few percent. It assumes llama-server's defaults: 4 slots (`--slots`)
+and an f16 cache.
 
 ## Reading the summary
 
@@ -178,7 +194,7 @@ quanterpretation run starter.yaml --all --backend llamacpp \
 | Correct/min | Right answers per minute: pass rate x (60 / average seconds per answer) |
 | TTFT | Time to first token. For a thinking model that's the start of its thinking; the report also says how long it thought |
 | Time | Median seconds for a whole answer, thinking included |
-| Mem | Memory the loaded model uses (`~`: the model file's size, on llama.cpp) |
+| Mem | Memory the loaded model uses (`~`: estimated, on llama.cpp) |
 
 ## Development
 

@@ -111,7 +111,7 @@ class ResultRow:
     verdict_key: str | None = None  # llm_judge only: what was judged, by which model
     checks_json: str | None = None  # tests with several checks: the verdict on each
     thinking_s: float | None = None  # how long it thought before answering; None if it didn't
-    memory_estimated: bool = False  # memory_bytes is the model file's size, not a measurement
+    memory_estimated: int = 0  # 0: measured, 1: the model file's size, 2: estimated from the file
 
     @property
     def checks(self) -> list[CheckResult]:
@@ -136,7 +136,6 @@ def _to_row(record: sqlite3.Row) -> ResultRow:
     values = dict(record)
     values["passed"] = bool(values["passed"])
     values["reused"] = bool(values["reused"])
-    values["memory_estimated"] = bool(values["memory_estimated"])
     return ResultRow(**values)
 
 
@@ -197,7 +196,6 @@ class Store:
         values = asdict(row)
         values["passed"] = int(row.passed)
         values["reused"] = int(row.reused)
-        values["memory_estimated"] = int(row.memory_estimated)
         cur = self.conn.execute(f"INSERT INTO results ({cols}) VALUES ({params})", values)
         self.conn.commit()
         return int(cur.lastrowid or 0)
