@@ -63,6 +63,8 @@ _ADDED_RESULT_COLUMNS = {
     "reused": "INTEGER NOT NULL DEFAULT 0",
     "verdict_key": "TEXT",
     "checks_json": "TEXT",
+    "thinking_s": "REAL",
+    "memory_estimated": "INTEGER NOT NULL DEFAULT 0",
 }
 _ADDED_INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_results_reuse ON results(settings_hash, test_id)",
@@ -108,6 +110,8 @@ class ResultRow:
     reused: bool = False  # copied from an earlier run instead of generated in this one
     verdict_key: str | None = None  # llm_judge only: what was judged, by which model
     checks_json: str | None = None  # tests with several checks: the verdict on each
+    thinking_s: float | None = None  # how long it thought before answering; None if it didn't
+    memory_estimated: bool = False  # memory_bytes is the model file's size, not a measurement
 
     @property
     def checks(self) -> list[CheckResult]:
@@ -132,6 +136,7 @@ def _to_row(record: sqlite3.Row) -> ResultRow:
     values = dict(record)
     values["passed"] = bool(values["passed"])
     values["reused"] = bool(values["reused"])
+    values["memory_estimated"] = bool(values["memory_estimated"])
     return ResultRow(**values)
 
 
@@ -192,6 +197,7 @@ class Store:
         values = asdict(row)
         values["passed"] = int(row.passed)
         values["reused"] = int(row.reused)
+        values["memory_estimated"] = int(row.memory_estimated)
         cur = self.conn.execute(f"INSERT INTO results ({cols}) VALUES ({params})", values)
         self.conn.commit()
         return int(cur.lastrowid or 0)

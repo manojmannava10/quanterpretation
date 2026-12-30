@@ -72,7 +72,9 @@ scores. For scale, across the four suites Llama 3.2 3B passed 52% (q4) and
 
 Thinking models such as Qwen 3 are much slower: 4 to 9 minutes per suite here. If one is still
 thinking when it reaches `max_tokens`, it gives no answer, and the summary tells you. Raise
-`max_tokens` then, and `num_ctx` and `timeout_s` with it.
+`max_tokens` then, and `num_ctx` and `timeout_s` with it. To see what thinking buys you, run the
+suite once as it is and once with `--no-think`, which turns thinking off. If a model thinks
+anyway, the summary says so.
 
 They show how models do on our questions, not on your work. With 2 to 7 checks per skill, a
 skill's score is a hint, not proof. For an answer you can rely on, swap in prompts you really use.
@@ -162,7 +164,10 @@ quanterpretation run starter.yaml --all --backend llamacpp \
 
 - All the servers' models stay in memory during the run. If they don't fit together, test them one at
   a time.
-- llama.cpp doesn't report memory use, so that column is empty.
+- llama.cpp doesn't report memory use, so the memory column shows the model file's size, marked
+  `~` in the terminal and "file size" in the report. The context needs more memory on top.
+- `--no-think` sends `enable_thinking: false` to the chat template. Some models ignore it; then
+  start the server with `--reasoning-budget 0`.
 - To `compare` with an Ollama run, start the server with the same model name: `--alias NAME`.
 
 ## Reading the summary
@@ -171,9 +176,9 @@ quanterpretation run starter.yaml --all --backend llamacpp \
 |---|---|
 | ★ | On the Pareto frontier: no other model does as well on both speed and pass rate |
 | Correct/min | Right answers per minute: pass rate x (60 / average seconds per answer) |
-| TTFT | Time to first token: how long until the answer starts, after any thinking |
-| Time | Median seconds for a whole answer |
-| Mem | Memory the loaded model uses |
+| TTFT | Time to first token. For a thinking model that's the start of its thinking; the report also says how long it thought |
+| Time | Median seconds for a whole answer, thinking included |
+| Mem | Memory the loaded model uses (`~`: the model file's size, on llama.cpp) |
 
 ## Development
 

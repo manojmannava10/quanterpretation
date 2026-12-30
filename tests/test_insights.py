@@ -34,6 +34,14 @@ def test_picks_the_most_accurate_model_that_fits(limit, expected):
     assert (best.model if best else None) == expected
 
 
+def test_a_file_size_is_not_passed_off_as_a_measurement():
+    rows = model("solo", "1", gb=4.9, memory_estimated=True)
+    assert describe_best(summarise(rows)) == (
+        "Use solo. It passed 100% of its checks, takes 1.00 s per answer and uses about 4.9 GB "
+        "(its file size; the context needs more)."
+    )
+
+
 def test_a_tie_goes_to_the_faster_model():
     rows = model("slow", "110", 3) + model("quick", "110", 1) + model("mid", "110", 2)
     assert best_within(summarise(rows)).model == "quick"

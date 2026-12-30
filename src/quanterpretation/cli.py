@@ -191,6 +191,13 @@ def run(
     no_cache: Annotated[
         bool, typer.Option("--no-cache", help="Re-measure everything, ignoring earlier results.")
     ] = False,
+    think: Annotated[
+        bool | None,
+        typer.Option(
+            "--think/--no-think",
+            help="Turn thinking on or off for models that can think, overriding the suite.",
+        ),
+    ] = None,
 ) -> None:
     """Run a test suite against one or more models and store the results."""
     if bool(model_list) == all_models:
@@ -199,6 +206,13 @@ def run(
         suite = load_suite(suite_path)
     except SuiteError as e:
         _fail(str(e))
+    if think is not None:
+        suite = suite.model_copy(
+            update={
+                "defaults": suite.defaults.model_copy(update={"think": think}),
+                "tests": [t.model_copy(update={"think": None}) for t in suite.tests],
+            }
+        )
 
     server = _backend(backend, url)
     try:
@@ -307,6 +321,12 @@ def run(
                 f"[yellow]Ran out of room:[/] {s.cut_off} of {s.answers} answers from {s.model} "
                 "hit max_tokens and failed. Thinking models need a lot of it. Raise max_tokens in "
                 "the suite, and num_ctx and timeout_s with it."
+            )
+        if ignored := _kept_thinking(suite, rows, s.model):
+            console.print(
+                f"[yellow]Kept thinking:[/] {s.model} thought before {ignored} answers although "
+                "thinking was turned off. On llama.cpp, restart the server with "
+                "`--reasoning-budget 0`."
             )
         if s.flaky_tests:
             console.print(
@@ -492,13 +512,22 @@ def _comparison_table(result: Comparison) -> Table:
     return table
 
 
+def _kept_thinking(suite: Suite, rows: list[ResultRow], model: str) -> int:
+    """Answers that came after thinking, from tests where thinking was turned off."""
+    off = {t.id for t in suite.tests if suite.settings_for(t).think is False}
+    return sum(
+        1 for r in rows if r.model == model and r.test_id in off and r.thinking_s is not None
+    )
+
+
 def _summary_table(summaries: list[ModelSummary]) -> Table:
     table = Table(
         title="Summary",
         box=box.SIMPLE_HEAD,
         pad_edge=False,
         padding=(0, 1, 0, 0),
-        caption="★ = no other model does as well on both speed and pass rate. Speeds are medians.",
+        caption="★ = no other model does as well on both speed and pass rate. Speeds are medians. "
+        "TTFT counts thinking as the first tokens. ~ = the model file's size, not measured.",
     )
     # Numbers are never cut short: on a narrow terminal only a long model name wraps.
     table.add_column("", no_wrap=True)
@@ -517,7 +546,8 @@ def _summary_table(summaries: list[ModelSummary]) -> Table:
             _fmt(s.median_tokens_per_s, ".1f"),
             _fmt(s.median_ttft_s, ".2f"),
             _fmt(s.median_latency_s, ".2f"),
-            _fmt(s.memory_bytes / 1e9 if s.memory_bytes else None, ".1f"),
+            ("~" if s.memory_estimated else "")
+            + _fmt(s.memory_bytes / 1e9 if s.memory_bytes else None, ".1f"),
         ]
         table.add_row(*cells)
     return table

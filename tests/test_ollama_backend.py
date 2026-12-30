@@ -131,25 +131,62 @@ def _fake_time(monkeypatch, **overrides) -> None:
     fake = SimpleNamespace(perf_counter=time.perf_counter, monotonic=time.monotonic)
     vars(fake).update(overrides)
     monkeypatch.setattr("quanterpretation.backends.ollama.time", fake)
+    monkeypatch.setattr("quanterpretation.backends.base.time", fake)  # StreamClock
 
 
 def _stream(*chunks: dict) -> httpx.Response:
     return httpx.Response(200, text="".join(json.dumps(c) + "\n" for c in chunks))
 
 
-def test_ttft_is_the_first_chunk_with_text(respx_mock, monkeypatch):
-    # Thinking models send empty content first; that isn't an answer yet.
-    clock = iter([0.0, 5.0, 9.0])  # start, first text, end
+def test_thinking_is_timed_apart_from_the_answer(respx_mock, monkeypatch):
+    # The first token is the start of the thinking, not of the answer, or a thinking model's
+    # whole thinking pass would look like a slow first token.
+    clock = iter([0.0, 1.0, 5.0, 9.0])  # start, first thinking, first answer, end
     _fake_time(monkeypatch, perf_counter=lambda: next(clock))
     respx_mock.post(f"{OLLAMA}/api/chat").mock(
         return_value=_stream(
             {"message": {"content": "", "thinking": "hmm"}, "done": False},
+            {"message": {"content": "", "thinking": "so"}, "done": False},
             {"message": {"content": "42"}, "done": False},
             chat_response(""),
         )
     )
     result = OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
-    assert (result.text, result.ttft_s, result.total_s) == ("42", 5.0, 9.0)
+    assert (result.text, result.ttft_s, result.thinking_s, result.total_s) == ("42", 1.0, 4.0, 9.0)
+
+
+def test_a_model_that_never_stops_thinking_thought_until_the_end(respx_mock, monkeypatch):
+    clock = iter([0.0, 1.0, 9.0])
+    _fake_time(monkeypatch, perf_counter=lambda: next(clock))
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(
+        return_value=_stream({"message": {"thinking": "hmm"}, "done": False}, chat_response(""))
+    )
+    result = OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
+    assert (result.text, result.ttft_s, result.thinking_s) == ("", 1.0, 8.0)
+
+
+def test_a_model_that_doesnt_think_has_no_thinking_time(respx_mock):
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(return_value=_stream(chat_response("42")))
+    assert OllamaBackend().generate("tiny:q4", "x", None, GenOptions()).thinking_s is None
+
+
+@pytest.mark.parametrize(
+    ("think", "capabilities", "sent"),
+    [
+        (None, None, None),  # the model's own default; Ollama isn't asked anything
+        (False, None, False),  # fine for every model
+        (True, ["completion", "thinking"], True),
+        (True, ["completion"], None),  # asking would be an error
+    ],
+)
+def test_thinking_switch(respx_mock, think, capabilities, sent):
+    chat = respx_mock.post(f"{OLLAMA}/api/chat").mock(return_value=_stream(chat_response("42")))
+    show = respx_mock.post(f"{OLLAMA}/api/show").respond(json={"capabilities": capabilities})
+    backend = OllamaBackend()
+    for _ in range(2):
+        backend.generate("tiny:q4", "x", None, GenOptions(think=think))
+    assert json.loads(chat.calls.last.request.content).get("think") == sent
+    assert show.call_count == (1 if capabilities else 0)  # asked once per model
 
 
 def test_error_in_the_middle_of_a_stream(respx_mock):

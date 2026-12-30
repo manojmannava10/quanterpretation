@@ -11,7 +11,7 @@ import re
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 
@@ -21,6 +21,7 @@ from quanterpretation.backends.base import (
     GenerationResult,
     GenOptions,
     ModelInfo,
+    StreamClock,
 )
 
 DEFAULT_URL = "http://localhost:8080"
@@ -39,7 +40,7 @@ class LlamaCppBackend:
             httpx.Client(base_url=u, timeout=httpx.Timeout(30.0, connect=_CONNECT_TIMEOUT_S))
             for u in urls
         ]
-        self._hosts: dict[str, tuple[httpx.Client, str]] = {}  # our name -> server, its name
+        self._hosts: dict[str, _Host] = {}  # our name -> its server
 
     # --- public API -------------------------------------------------------------------
 
@@ -48,7 +49,7 @@ class LlamaCppBackend:
         return ", ".join(sorted(b for b in builds if b)) or None
 
     def list_models(self) -> list[ModelInfo]:
-        hosts: dict[str, tuple[httpx.Client, str]] = {}
+        hosts: dict[str, _Host] = {}
         models = []
         for client in self._clients:
             for entry in self._get(client, "/v1/models").get("data") or []:
@@ -58,7 +59,7 @@ class LlamaCppBackend:
                         f"Two llama.cpp servers both call their model {model.name!r}, so their "
                         "results would be mixed up. Restart one with a different `--alias`."
                     )
-                hosts[model.name] = (client, entry["id"])
+                hosts[model.name] = _Host(client, entry["id"], model.size_bytes)
                 models.append(model)
         self._hosts = hosts
         return sorted(models, key=lambda m: m.name)
@@ -66,7 +67,7 @@ class LlamaCppBackend:
     def generate(
         self, model: str, prompt: str, system: str | None, options: GenOptions
     ) -> GenerationResult:
-        client, server_name = self._host(model)
+        client, server_name, file_size = self._host(model)
         messages = [{"role": "system", "content": system}] if system else []
         messages.append({"role": "user", "content": prompt})
         payload: dict[str, Any] = {
@@ -85,22 +86,26 @@ class LlamaCppBackend:
                 "type": "json_schema",
                 "json_schema": {"name": "answer", "schema": options.json_schema},
             }
-        start = time.perf_counter()
-        ttft_s: float | None = None
+        if options.think is not None:
+            # Most thinking templates read this. Some models ignore it, so the runner checks
+            # whether the model thought anyway.
+            payload["chat_template_kwargs"] = {"enable_thinking": options.think}
+        clock = StreamClock()
         parts: list[str] = []
         final: dict[str, Any] = {}
         finished = False
         for chunk in self._stream(client, payload, options.timeout_s):
             for choice in chunk.get("choices") or []:
                 finished = finished or bool(choice.get("finish_reason"))
-                content = (choice.get("delta") or {}).get("content") or ""
-                if content:
-                    if ttft_s is None:
-                        ttft_s = time.perf_counter() - start
+                delta = choice.get("delta") or {}
+                if delta.get("reasoning_content"):
+                    clock.thinking()
+                if content := delta.get("content") or "":
+                    clock.answer()
                     parts.append(content)
             if chunk.get("timings"):
                 final = chunk
-        total_s = time.perf_counter() - start
+        clock.stop()
         if not finished:
             raise BackendError(
                 "llama.cpp stopped in the middle of an answer. Check the llama-server log; "
@@ -112,12 +117,16 @@ class LlamaCppBackend:
             text="".join(parts),
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             output_tokens=int(usage.get("completion_tokens") or timings.get("predicted_n") or 0),
-            ttft_s=ttft_s,
-            total_s=total_s,
+            ttft_s=clock.ttft_s,
+            total_s=clock.total_s,
             load_s=None,  # the model was loaded when the server started
             tokens_per_s=float(timings.get("predicted_per_second") or 0.0),
-            memory_bytes=None,  # llama-server doesn't report it
+            # llama-server doesn't report its memory use. The weights take about as much as the
+            # file; the context needs more on top.
+            memory_bytes=file_size,
+            memory_estimated=file_size is not None,
             cached_prompt_tokens=timings.get("cache_n"),
+            thinking_s=clock.thinking_s,
             raw=final,
         )
 
@@ -126,7 +135,7 @@ class LlamaCppBackend:
 
     # --- internals --------------------------------------------------------------------
 
-    def _host(self, model: str) -> tuple[httpx.Client, str]:
+    def _host(self, model: str) -> _Host:
         if model not in self._hosts:
             self.list_models()
         if model not in self._hosts:
@@ -178,6 +187,12 @@ class LlamaCppBackend:
                 if field == "error" or chunk.get("error"):
                     raise BackendError(f"llama.cpp failed while answering: {_message(chunk)}")
                 yield chunk
+
+
+class _Host(NamedTuple):
+    client: httpx.Client
+    server_name: str  # what the server calls the model
+    file_size: int | None
 
 
 def _model_info(entry: dict[str, Any]) -> ModelInfo:

@@ -82,6 +82,7 @@ class FakeOllama:
         mock.get(f"{OLLAMA}/api/ps").mock(side_effect=self._ps)
         mock.post(f"{OLLAMA}/api/chat").mock(side_effect=self._chat)
         mock.post(f"{OLLAMA}/api/generate").mock(side_effect=self._generate)
+        mock.post(f"{OLLAMA}/api/show").respond(json={"capabilities": ["completion"]})
 
     def _chat(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)

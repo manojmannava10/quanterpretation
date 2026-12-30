@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -38,6 +39,7 @@ class GenOptions:
     max_tokens: int = 512
     num_ctx: int = 4096
     timeout_s: float = 120.0
+    think: bool | None = None  # None: the model's own default; False turns thinking off
     json_schema: dict[str, Any] | None = None  # force the answer into this shape
 
 
@@ -46,13 +48,54 @@ class GenerationResult:
     text: str
     prompt_tokens: int
     output_tokens: int
-    ttft_s: float | None  # time to first token (streaming)
+    ttft_s: float | None  # time to the first token, thinking or answer (streaming)
     total_s: float  # wall-clock end to end
     load_s: float | None  # model load time if reported
     tokens_per_s: float  # output_tokens / generation time
     memory_bytes: int | None  # model memory footprint if available
     cached_prompt_tokens: int | None = None  # prompt tokens the backend already remembered
+    # Seconds from the first thinking token to the first answer token (or to the end, if it
+    # never answered). None if the model didn't think.
+    thinking_s: float | None = None
+    memory_estimated: bool = False  # memory_bytes is a guess (the model file's size)
     raw: dict[str, Any] = field(default_factory=dict)  # backend's raw response for debugging
+
+
+class StreamClock:
+    """Times a streamed answer: the first token, and how long the model thought first.
+
+    Thinking models stream their thinking before the answer. Timing only the answer would make
+    the whole thinking pass look like a slow first token.
+    """
+
+    def __init__(self) -> None:
+        self._start = time.perf_counter()
+        self._thought_at: float | None = None
+        self._answered_at: float | None = None
+        self.total_s = 0.0
+
+    def thinking(self) -> None:
+        if self._thought_at is None and self._answered_at is None:
+            self._thought_at = time.perf_counter()
+
+    def answer(self) -> None:
+        if self._answered_at is None:
+            self._answered_at = time.perf_counter()
+
+    def stop(self) -> None:
+        self.total_s = time.perf_counter() - self._start
+
+    @property
+    def ttft_s(self) -> float | None:
+        first = self._thought_at or self._answered_at
+        return first - self._start if first is not None else None
+
+    @property
+    def thinking_s(self) -> float | None:
+        if self._thought_at is None:
+            return None
+        end = self._answered_at or (self._start + self.total_s)
+        return end - self._thought_at
 
 
 class Backend(Protocol):

@@ -55,6 +55,28 @@ def test_run_end_to_end(fake_ollama, write_suite, tmp_path):
         assert len(store.results(run_id)) == 6
 
 
+def test_no_think_turns_thinking_off_and_says_when_a_model_ignores_it(
+    fake_ollama, respx_mock, write_suite, tmp_path
+):
+    def chat(request: httpx.Request) -> httpx.Response:
+        fake_ollama.calls.append(("chat", json.loads(request.content)))
+        thinking = json.dumps({"message": {"thinking": "hmm"}, "done": False})
+        return httpx.Response(200, text=thinking + "\n" + chat_stream("Canberra").text)
+
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(side_effect=chat)
+    path, db = str(write_suite(SIMPLE_SUITE)), str(tmp_path / "r.db")
+    result = runner.invoke(app, ["run", path, "--models", "tiny:q4", "--db", db, "--no-think"])
+    assert result.exit_code == 0, result.output
+    assert {b.get("think") for kind, b in fake_ollama.calls if kind == "chat"} == {False}
+    assert "Kept thinking: tiny:q4 thought before 3 answers" in result.output
+    with Store(db) as store:
+        (settings,) = store.conn.execute("SELECT settings_json FROM runs").fetchone()
+    assert json.loads(settings)["defaults"]["think"] is False
+
+    normal = runner.invoke(app, ["run", path, "--models", "tiny:q4", "--db", db])
+    assert "Kept thinking" not in normal.output  # thinking wasn't turned off
+
+
 def test_run_accepts_name_without_latest_tag(respx_mock, write_suite, tmp_path):
     respx_mock.get(f"{OLLAMA}/api/tags").respond(json={"models": [{"name": "foo:latest"}]})
     respx_mock.post(f"{OLLAMA}/api/chat").mock(side_effect=lambda _: chat_stream("Canberra"))

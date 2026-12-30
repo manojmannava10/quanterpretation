@@ -304,3 +304,61 @@ def test_failed_generations_are_not_reused(fake_ollama, respx_mock, suite, store
     route.mock(side_effect=fake_ollama._chat)
     run_id, _ = _run(suite, store, models)
     assert not any(r.reused or r.error for r in store.results(run_id))
+
+
+# --- thinking models ---------------------------------------------------------------------
+
+
+def test_thinking_time_and_the_switch_are_saved(fake_ollama, respx_mock, write_suite, store):
+    thinking = {"message": {"thinking": "hmm"}, "done": False}
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        fake_ollama.calls.append(("chat", json.loads(request.content)))
+        answer = chat_stream("Canberra")
+        return httpx.Response(200, text=json.dumps(thinking) + "\n" + answer.text)
+
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(side_effect=chat)
+    path = write_suite("""
+        suite: s
+        defaults: {repeats: 1, think: false}
+        tests:
+          - {id: a, prompt: A, check: {type: exact, expected: Canberra}}
+          - {id: b, prompt: B, think: null, check: {type: exact, expected: Canberra}}
+    """)
+    models = OllamaBackend().list_models()[:1]
+    run_id, _ = _run(load_suite(path), store, models)
+
+    asked = {
+        b["messages"][-1]["content"]: b.get("think")
+        for kind, b in fake_ollama.calls
+        if kind == "chat"
+    }
+    assert (asked["A"], asked["B"]) == (False, False)  # null keeps the default
+    (a, b) = store.results(run_id)
+    assert a.passed and a.thinking_s is not None and a.thinking_s >= 0
+    (summary,) = summarise([a, b])
+    assert summary.thought == 2 and summary.median_thinking_s is not None
+
+
+def test_turning_thinking_on_or_off_generates_again(fake_ollama, write_suite, store):
+    models = OllamaBackend().list_models()[:1]
+    _run(load_suite(write_suite(SIMPLE_SUITE)), store, models)
+    for think in ("true", "false"):
+        changed = SIMPLE_SUITE.replace("repeats: 2", f"repeats: 2\n  think: {think}")
+        run_id, _ = _run(load_suite(write_suite(changed)), store, models)
+        assert not any(r.reused for r in store.results(run_id))
+
+
+def test_results_saved_before_the_think_setting_stay_reusable():
+    """Leaving `think` out must give the same settings hash as version 0.1.1 did."""
+    from types import SimpleNamespace
+
+    from quanterpretation.backends.base import ModelInfo
+    from quanterpretation.config import Settings, SuiteTest
+    from quanterpretation.runner import _settings_hash
+
+    backend = SimpleNamespace(name="ollama", base_url="http://localhost:11434")
+    test = SuiteTest(id="a", prompt="Capital?", check={"type": "exact", "expected": "x"})
+    env = {"backend_version": "1", "cpu": "c", "gpu": "g"}
+    key = _settings_hash(backend, ModelInfo(name="tiny:q4", digest="aaa"), test, Settings(), env)
+    assert key == "abe6edf9bca0eac207e72c2d119d75993f5f040f87a3cf9c858b2089a5be9377"

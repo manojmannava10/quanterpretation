@@ -166,7 +166,16 @@ CHECK_TYPES = ("exact", "regex", "json_schema", "python_tests", "llm_judge")
 
 # --- settings, tests, suite -----------------------------------------------------------
 
-SETTING_FIELDS = ("temperature", "seed", "max_tokens", "num_ctx", "repeats", "timeout_s", "system")
+SETTING_FIELDS = (
+    "temperature",
+    "seed",
+    "max_tokens",
+    "num_ctx",
+    "repeats",
+    "timeout_s",
+    "system",
+    "think",
+)
 
 
 class Settings(_Strict):
@@ -179,6 +188,7 @@ class Settings(_Strict):
     repeats: PositiveInt = 3
     timeout_s: PositiveFloat = 120.0
     system: str | None = None
+    think: bool | None = None  # thinking models only; leave out to use the model's default
 
     def gen_options(self) -> GenOptions:
         return GenOptions(
@@ -187,6 +197,7 @@ class Settings(_Strict):
             max_tokens=self.max_tokens,
             num_ctx=self.num_ctx,
             timeout_s=self.timeout_s,
+            think=self.think,
         )
 
 
@@ -221,6 +232,7 @@ class SuiteTest(_Strict):
     repeats: PositiveInt | None = None
     timeout_s: PositiveFloat | None = None
     system: str | None = None
+    think: bool | None = None
 
     @model_validator(mode="after")
     def _one_kind_of_check(self) -> SuiteTest:

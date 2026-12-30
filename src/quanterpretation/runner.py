@@ -168,6 +168,8 @@ def _settings_hash(
     """
     options = dataclasses.asdict(settings.gen_options())
     del options["timeout_s"], options["json_schema"]  # neither changes a test's answer
+    if options["think"] is None:
+        del options["think"]  # added in 0.1.2: keeps the results saved before it reusable
     key = {
         "backend": backend.name,
         "backend_url": backend.base_url,
@@ -273,6 +275,8 @@ def _run_one(
     row.total_s = gen.total_s
     row.tokens_per_s = gen.tokens_per_s
     row.memory_bytes = gen.memory_bytes
+    row.memory_estimated = gen.memory_estimated
+    row.thinking_s = gen.thinking_s
     row.cached_prompt_tokens = gen.cached_prompt_tokens
     _score(row, job)
     return row

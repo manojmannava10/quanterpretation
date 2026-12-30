@@ -122,11 +122,13 @@ class GenerationResult:
     text: str
     prompt_tokens: int
     output_tokens: int
-    ttft_s: float | None        # time to first token (streaming)
+    ttft_s: float | None        # time to first token, thinking or answer (streaming)
     total_s: float              # wall-clock end to end
     load_s: float | None        # model load time if reported
     tokens_per_s: float         # output_tokens / generation time
     memory_bytes: int | None    # model memory footprint if available
+    thinking_s: float | None    # first thinking token to first answer token; None = didn't think
+    memory_estimated: bool      # memory_bytes is the model file's size (llama.cpp)
     raw: dict                   # backend's raw response for debugging
 
 class Backend(Protocol):
@@ -156,7 +158,9 @@ Default base URL `http://localhost:11434`. **Verify field names against current 
 - `GET /api/tags`: installed models. `details` includes `parameter_size`, `quantization_level`, and `family`.
 - `POST /api/chat` (or `/api/generate`) with `options: {temperature, seed, num_ctx, num_predict}`.
   - Non-streaming responses include `total_duration`, `load_duration`, `prompt_eval_count`, `prompt_eval_duration`, `eval_count`, and `eval_duration` (**nanoseconds**).
-  - For **time to first token**, use `stream: true` and time the first chunk with content. The final chunk still carries the duration fields.
+  - For **time to first token**, use `stream: true` and time the first chunk with content or `thinking`. The final chunk still carries the duration fields.
+  - Thinking models stream `message.thinking` before `message.content`. Record how long they think separately (§9.5).
+  - `think: false` turns thinking off. `think: true` is an error for a model that can't think, so it's only sent to models whose `/api/show` capabilities include `thinking`.
 - `GET /api/ps`: loaded models, including `size` and `size_vram`. Use these for memory.
 - Unload a model by sending a request with `keep_alive: 0`.
 
@@ -166,7 +170,8 @@ Default base URL `http://localhost:11434`. **Verify field names against current 
 - `GET /v1/models`: name, size, quant and context size. `GET /props`: `build_info`.
 - A server usually hosts one model, so each server URL is one model. `--url` takes several, separated by commas. All of them stay loaded during the run.
 - The server fixes the context size when it starts, so `run` checks it against the suite's `num_ctx` first.
-- Memory use isn't reported, so it's left empty.
+- Thinking arrives as `delta.reasoning_content` before `delta.content`. `think` is sent as `chat_template_kwargs: {"enable_thinking": ...}`, which some templates ignore (§9.5).
+- Memory use isn't reported, so the model file's size from `/v1/models` stands in, marked as an estimate everywhere it's shown. The context needs more on top.
 
 ---
 
@@ -181,6 +186,7 @@ defaults:
   num_ctx: 4096
   repeats: 3          # runs per test per model (for variance)
   timeout_s: 120
+  think: false        # optional: thinking on or off; left out = the model's default
 
 tests:
   - id: extract-invoice-total
@@ -293,6 +299,8 @@ Per **model** (aggregated over tests × repeats):
 4. **Use medians**, not means, for timing. Show min/max or the interquartile range in the report.
 5. **Same settings for all models:** same `num_ctx`, `max_tokens`, and system prompt. Record them in the run metadata.
    - **Thinking models:** their thinking counts towards `max_tokens`, speed and time, but isn't part of the answer that gets checked. If one runs out before it answers, the result, the run summary and the leaderboard say so. The ready-made suites allow 3072 tokens; other models stop much sooner, so it costs them nothing.
+   - TTFT is the first token of either kind, so it measures how quickly the model starts, like for any other model. How long it thought before answering is recorded separately (`thinking_s`) and shown in the leaderboard.
+   - `think: false` (or `run --no-think`) turns thinking off. Don't trust the flag: if thinking still arrives, the run summary says so.
 6. **Record the environment:** OS, CPU, RAM, GPU/Apple chip (`sysctl -n machdep.cpu.brand_string` on macOS), and backend version. Store this with every run.
 7. **Code execution warning:** `python_tests` runs model-written code on the user's machine. Use a temp dir, `python -I`, a timeout, and no network-dependent tests. Document clearly that it is **not a security sandbox**.
 
@@ -310,12 +318,13 @@ results(id INTEGER PK, run_id TEXT, model TEXT, quant TEXT, param_size TEXT,
         ttft_s REAL, total_s REAL, tokens_per_s REAL, memory_bytes INTEGER,
         error TEXT, cached_prompt_tokens INTEGER, load_s REAL,
         settings_hash TEXT, reused INTEGER, verdict_key TEXT,
-        checks_json TEXT)     -- tests with several checks: [{name, category, scorer, passed, detail}]
+        checks_json TEXT,     -- tests with several checks: [{name, category, scorer, passed, detail}]
+        thinking_s REAL, memory_estimated INTEGER)
 ```
 
 For a test with several checks, `passed` means that all of them passed, and `score` is the share that did.
 
-Default location: `./quanterpretation.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed. The settings hash covers everything that affects the output or its speed: prompt, system prompt, options, model digest, backend version and URL, CPU and GPU. Reused results are copied into the new run, marked `reused`, and scored again with the current check. Failed generations are always retried.
+Default location: `./quanterpretation.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed. The settings hash covers everything that affects the output or its speed: prompt, system prompt, options (`think` only when it's set, so results saved before it existed stay reusable), model digest, backend version and URL, CPU and GPU. Reused results are copied into the new run, marked `reused`, and scored again with the current check. Failed generations are always retried.
 
 ---
 
@@ -325,7 +334,7 @@ Default location: `./quanterpretation.db`, overridable with `--db`. Results are 
 quanterpretation models                         # list installed models with size + quant
 quanterpretation run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
                           [--backend ollama|llamacpp] [--url URL]
-                          [--db PATH] [--no-cache]
+                          [--db PATH] [--no-cache] [--think | --no-think]
 quanterpretation report [RUN_ID] [--out report.html] [--open]   # default: latest run
                           [--max-memory GB]     # best model within a limit
 quanterpretation compare RUN_A RUN_B            # e.g. same suite, different machines
@@ -413,7 +422,7 @@ Rules for these and future job suites (each is one more YAML file in that folder
 Built in three parts, each tested and committed separately:
 1. **Easier to start: done.** Starter suite (§13) and `init` command.
 2. **More features: done.** `compare` command, `llm_judge` scorer, llama.cpp backend.
-3. **Release: in progress (not on PyPI yet).** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
+3. **Release: done (on PyPI since 0.1.0).** README with a demo GIF, a report screenshot, and "why this exists" (link the HN comments). GitHub Actions running ruff + pytest. Publish to PyPI.
 
 **After M4: suites by job: done.** Developer, support, office and analyst (§13). Afterwards rebuilt so that each one covers all 12 skills with several checks per answer. More jobs can follow.
 

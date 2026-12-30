@@ -23,11 +23,14 @@ class ModelSummary:
     cut_off: int  # answers that failed after running into max_tokens
     reused: int
     median_tokens_per_s: float | None
-    median_ttft_s: float | None
+    median_ttft_s: float | None  # first token, thinking or answer
+    thought: int  # answers the model thought before giving
+    median_thinking_s: float | None  # of the answers it thought before
     median_latency_s: float | None  # end-to-end seconds per test
     latency_range_s: tuple[float, float] | None  # fastest and slowest answer
     median_load_s: float | None  # measured during warm-ups
     memory_bytes: int | None
+    memory_estimated: bool  # memory_bytes is the model file's size (llama.cpp)
     correct_per_min: float | None
     consistency: float | None  # share of repeated checks whose verdict never changed
     flaky_tests: tuple[str, ...]
@@ -129,10 +132,13 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
         reused=sum(r.reused for r in rows),
         median_tokens_per_s=_median([r.tokens_per_s for r in ok if r.tokens_per_s]),
         median_ttft_s=_median([r.ttft_s for r in ok]),
+        thought=sum(r.thinking_s is not None for r in ok),
+        median_thinking_s=_median([r.thinking_s for r in ok if r.thinking_s is not None]),
         median_latency_s=_median_latency(rows),
         latency_range_s=(min(times), max(times)) if times else None,
         median_load_s=_median([r.load_s for r in rows]),
         memory_bytes=max((r.memory_bytes for r in ok if r.memory_bytes), default=None),
+        memory_estimated=any(r.memory_estimated for r in ok if r.memory_bytes),
         correct_per_min=correct_per_minute(rows),
         consistency=consistency,
         flaky_tests=flaky,

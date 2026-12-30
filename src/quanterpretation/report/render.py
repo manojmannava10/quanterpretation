@@ -212,6 +212,7 @@ def _point(s: ModelSummary) -> dict[str, Any]:
         "x": s.median_latency_s,
         "y": s.pass_rate,
         "memory_gb": s.memory_bytes / 1e9 if s.memory_bytes else None,
+        "memory_estimated": s.memory_estimated,
         "tokens_per_s": s.median_tokens_per_s,
         "correct_per_min": s.correct_per_min,
         "frontier": s.on_frontier,

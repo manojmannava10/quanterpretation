@@ -19,6 +19,7 @@ from quanterpretation.backends.base import (
     GenerationResult,
     GenOptions,
     ModelInfo,
+    StreamClock,
 )
 
 DEFAULT_URL = "http://localhost:11434"
@@ -36,6 +37,7 @@ class OllamaBackend:
         self._client = client or httpx.Client(
             base_url=self.base_url, timeout=httpx.Timeout(30.0, connect=_CONNECT_TIMEOUT_S)
         )
+        self._thinkers: dict[str, bool] = {}  # model -> whether it can think
 
     # --- public API -------------------------------------------------------------------
 
@@ -79,19 +81,22 @@ class OllamaBackend:
         }
         if options.json_schema:
             payload["format"] = options.json_schema
-        start = time.perf_counter()
-        ttft_s: float | None = None
+        # Asking a model that can't think to think is an error, so only switch it off for them.
+        if options.think is False or (options.think and self._can_think(model)):
+            payload["think"] = options.think
+        clock = StreamClock()
         parts: list[str] = []
         final: dict[str, Any] | None = None
         for chunk in self._stream_chat(payload, options.timeout_s, model):
-            content = (chunk.get("message") or {}).get("content") or ""
-            if content:
-                if ttft_s is None:
-                    ttft_s = time.perf_counter() - start
+            message = chunk.get("message") or {}
+            if message.get("thinking"):
+                clock.thinking()
+            if content := message.get("content") or "":
+                clock.answer()
                 parts.append(content)
             if chunk.get("done"):
                 final = chunk
-        total_s = time.perf_counter() - start
+        clock.stop()
         if final is None:
             raise BackendError(
                 "Ollama stopped in the middle of an answer. Check the `ollama serve` log; "
@@ -105,12 +110,13 @@ class OllamaBackend:
             text="".join(parts),
             prompt_tokens=int(final.get("prompt_eval_count") or 0),
             output_tokens=output_tokens,
-            ttft_s=ttft_s,
-            total_s=total_s,
+            ttft_s=clock.ttft_s,
+            total_s=clock.total_s,
             load_s=load_ns / _NS_PER_S if load_ns is not None else None,
             tokens_per_s=output_tokens / (eval_ns / _NS_PER_S) if eval_ns else 0.0,
             memory_bytes=self._memory_bytes(model),  # asked after the clock has stopped
             cached_prompt_tokens=final.get("prompt_eval_cached_count"),
+            thinking_s=clock.thinking_s,
             raw=final,
         )
 
@@ -128,6 +134,12 @@ class OllamaBackend:
             time.sleep(_UNLOAD_POLL_S)
 
     # --- internals --------------------------------------------------------------------
+
+    def _can_think(self, model: str) -> bool:
+        if model not in self._thinkers:
+            info = self._request("POST", "/api/show", json={"model": model}, model=model)
+            self._thinkers[model] = "thinking" in (info.get("capabilities") or [])
+        return self._thinkers[model]
 
     def _loaded(self, model: str) -> dict[str, Any] | None:
         for m in self._request("GET", "/api/ps").get("models") or []:

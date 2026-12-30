@@ -21,8 +21,10 @@ def model_list(model_id="/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf", **meta) -> 
     return {"object": "list", "data": [{"id": model_id, "meta": {**values, **meta}}]}
 
 
-def event(content=None, finish=None, **extra) -> dict:
+def event(content=None, finish=None, reasoning=None, **extra) -> dict:
     delta = {} if content is None else {"content": content}
+    if reasoning is not None:
+        delta["reasoning_content"] = reasoning
     return {"choices": [{"finish_reason": finish, "index": 0, "delta": delta}], **extra}
 
 
@@ -85,7 +87,31 @@ def test_generate(server):
     assert result.text == "Canberra"
     assert (result.prompt_tokens, result.output_tokens, result.tokens_per_s) == (42, 4, 63.5)
     assert 0 <= result.ttft_s <= result.total_s
-    assert result.memory_bytes is None and result.load_s is None
+    assert result.thinking_s is None and result.load_s is None
+    assert "chat_template_kwargs" not in body  # the model's default
+    # llama-server doesn't report memory use, so the file size stands in, marked as a guess.
+    assert (result.memory_bytes, result.memory_estimated) == (2011539712, True)
+
+
+@pytest.mark.parametrize("think", [False, True])
+def test_thinking_switch(server, think):
+    route = server.post(CHAT).mock(return_value=stream(event("ok", finish="stop"), FINAL))
+    LlamaCppBackend().generate(MODEL, "x", None, GenOptions(think=think))
+    body = json.loads(route.calls.last.request.content)
+    assert body["chat_template_kwargs"] == {"enable_thinking": think}
+
+
+def test_thinking_is_timed_apart_from_the_answer(server, monkeypatch):
+    clock = iter([0.0, 1.0, 5.0, 9.0])  # start, first thinking, first answer, end
+    fake = SimpleNamespace(perf_counter=lambda: next(clock), monotonic=time.monotonic)
+    monkeypatch.setattr("quanterpretation.backends.base.time", fake)
+    server.post(CHAT).mock(
+        return_value=stream(
+            event(reasoning="hmm"), event(reasoning="so"), event("42", finish="stop"), FINAL
+        )
+    )
+    result = LlamaCppBackend().generate(MODEL, "x", None, GenOptions())
+    assert (result.text, result.ttft_s, result.thinking_s, result.total_s) == ("42", 1.0, 4.0, 9.0)
 
 
 def test_several_servers_act_as_one_list(respx_mock):
