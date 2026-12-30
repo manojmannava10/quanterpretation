@@ -151,12 +151,15 @@ def test_leaderboard_shows_thinking_time_and_file_sizes():
     rows = [
         row("thinker", ttft_s=0.4, thinking_s=18.0, total_s=20.0),
         row("thinker", "t2", ttft_s=0.5, thinking_s=12.0, total_s=14.0),
-        row("gguf", memory_bytes=4_900_000_000, memory_estimated=True),
+        row("gguf", memory_bytes=4_900_000_000, memory_estimated=1),
+        row("read", memory_bytes=5_700_000_000, memory_estimated=2),
     ]
     html = page(rows)
     assert "0.45 s<small>thinks 15.0 s</small>" in html
     assert "4.9 GB<small>file size</small>" in html
-    assert "start of its thinking" in html and "model file's size" in html
+    assert "5.7 GB<small>estimate</small>" in html
+    assert "start of its thinking" in html
+    assert "the file's size" in html and "worked out from the model file" in html
 
 
 def test_leaderboard_marks_gaps_that_could_be_luck():

@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from quanterpretation.backends.base import ESTIMATED, FILE_SIZE
 from quanterpretation.metrics import ModelSummary, about_equal, too_close
 
 # The quant level at the end of a model name, e.g. "-q4_K_M", ":IQ3_XS" or "-fp16".
@@ -23,7 +24,7 @@ def memory_gb(s: ModelSummary) -> float | None:
 
 def _fits(summaries: Sequence[ModelSummary], max_gb: float | None) -> list[ModelSummary]:
     """Skips models that got nothing right, and with a limit also models whose memory use is
-    unknown. llama.cpp doesn't report it, so there it's estimated from the file size.
+    unknown. llama.cpp doesn't report it, so there it's estimated from the model file.
     """
     return [
         s
@@ -93,8 +94,10 @@ def describe_best(summaries: Sequence[ModelSummary], max_gb: float | None = None
                 f"answer. Its memory use wasn't measured.{close}"
             )
         uses = f"uses {gb:.1f} GB"
-        if best.memory_estimated:
+        if best.memory_estimated == FILE_SIZE:
             uses = f"uses about {gb:.1f} GB (its file size; the context needs more)"
+        elif best.memory_estimated == ESTIMATED:
+            uses = f"uses about {gb:.1f} GB (estimated from the model file)"
         return (
             f"Use {best.model}. It passed {passed} of its checks, takes {time} s per answer and "
             f"{uses}.{close}"

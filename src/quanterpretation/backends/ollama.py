@@ -9,6 +9,7 @@ import json
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -134,6 +135,14 @@ class OllamaBackend:
             time.sleep(_UNLOAD_POLL_S)
 
     # --- internals --------------------------------------------------------------------
+
+    def model_file(self, model: str) -> Path:
+        """Where Ollama keeps the model's GGUF file. Only readable on the machine it runs on."""
+        info = self._request("POST", "/api/show", json={"model": model}, model=model)
+        for line in (info.get("modelfile") or "").splitlines():
+            if line.startswith("FROM ") and (path := Path(line[5:].strip())).is_absolute():
+                return path
+        raise BackendError(f"Ollama didn't say where {model}'s file is. Is it a cloud model?")
 
     def _can_think(self, model: str) -> bool:
         if model not in self._thinkers:

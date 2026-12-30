@@ -32,6 +32,10 @@ def find_model(models: list[ModelInfo], name: str) -> ModelInfo | None:
     return by_name.get(name) or by_name.get(f"{name}:latest")
 
 
+# How a memory figure was found. FILE_SIZE is what 0.1.2 saved for every llama.cpp model.
+MEASURED, FILE_SIZE, ESTIMATED = 0, 1, 2
+
+
 @dataclass(frozen=True)
 class GenOptions:
     temperature: float = 0.0
@@ -57,7 +61,7 @@ class GenerationResult:
     # Seconds from the first thinking token to the first answer token (or to the end, if it
     # never answered). None if the model didn't think.
     thinking_s: float | None = None
-    memory_estimated: bool = False  # memory_bytes is a guess (the model file's size)
+    memory_estimated: int = 0  # how memory_bytes was found: MEASURED, FILE_SIZE or ESTIMATED
     raw: dict[str, Any] = field(default_factory=dict)  # backend's raw response for debugging
 
 

@@ -11,11 +11,15 @@ import re
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import httpx
 
+from quanterpretation import gguf
 from quanterpretation.backends.base import (
+    ESTIMATED,
+    FILE_SIZE,
     BackendError,
     BackendUnavailable,
     GenerationResult,
@@ -41,6 +45,7 @@ class LlamaCppBackend:
             for u in urls
         ]
         self._hosts: dict[str, _Host] = {}  # our name -> its server
+        self._estimates: dict[str, int | None] = {}  # our name -> estimated memory in bytes
 
     # --- public API -------------------------------------------------------------------
 
@@ -59,7 +64,7 @@ class LlamaCppBackend:
                         f"Two llama.cpp servers both call their model {model.name!r}, so their "
                         "results would be mixed up. Restart one with a different `--alias`."
                     )
-                hosts[model.name] = _Host(client, entry["id"], model.size_bytes)
+                hosts[model.name] = _Host(client, entry["id"], model)
                 models.append(model)
         self._hosts = hosts
         return sorted(models, key=lambda m: m.name)
@@ -67,7 +72,7 @@ class LlamaCppBackend:
     def generate(
         self, model: str, prompt: str, system: str | None, options: GenOptions
     ) -> GenerationResult:
-        client, server_name, file_size = self._host(model)
+        client, server_name, info = self._host(model)
         messages = [{"role": "system", "content": system}] if system else []
         messages.append({"role": "user", "content": prompt})
         payload: dict[str, Any] = {
@@ -121,10 +126,8 @@ class LlamaCppBackend:
             total_s=clock.total_s,
             load_s=None,  # the model was loaded when the server started
             tokens_per_s=float(timings.get("predicted_per_second") or 0.0),
-            # llama-server doesn't report its memory use. The weights take about as much as the
-            # file; the context needs more on top.
-            memory_bytes=file_size,
-            memory_estimated=file_size is not None,
+            # llama-server doesn't report its memory use, so it's estimated (after the clock).
+            **self._memory(client, info),
             cached_prompt_tokens=timings.get("cache_n"),
             thinking_s=clock.thinking_s,
             raw=final,
@@ -134,6 +137,15 @@ class LlamaCppBackend:
         """Nothing to do: a server keeps its model until it's stopped."""
 
     # --- internals --------------------------------------------------------------------
+
+    def _memory(self, client: httpx.Client, info: ModelInfo) -> dict[str, Any]:
+        """Estimated from the model file if the server is on this machine, else its size."""
+        if info.name not in self._estimates:
+            self._estimates[info.name] = _estimate(self._get(client, "/props"), info)
+        found = self._estimates[info.name]
+        if found is not None:
+            return {"memory_bytes": found, "memory_estimated": ESTIMATED}
+        return {"memory_bytes": info.size_bytes, "memory_estimated": FILE_SIZE}
 
     def _host(self, model: str) -> _Host:
         if model not in self._hosts:
@@ -192,7 +204,19 @@ class LlamaCppBackend:
 class _Host(NamedTuple):
     client: httpx.Client
     server_name: str  # what the server calls the model
-    file_size: int | None
+    info: ModelInfo
+
+
+def _estimate(props: dict[str, Any], info: ModelInfo) -> int | None:
+    """Weights, KV cache and working space, if the model file can be read from here."""
+    path, context = props.get("model_path"), info.context_length
+    if not path or not context or not Path(path).is_file():
+        return None  # the server runs on another machine
+    try:
+        shape = gguf.read_shape(Path(path))
+    except gguf.GGUFError:
+        return None
+    return gguf.estimate(shape, context, int(props.get("total_slots") or 1)).total
 
 
 def _model_info(entry: dict[str, Any]) -> ModelInfo:

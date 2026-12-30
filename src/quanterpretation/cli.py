@@ -24,7 +24,7 @@ from rich.progress import (
 )
 from rich.table import Table
 
-from quanterpretation import environment
+from quanterpretation import environment, gguf
 from quanterpretation.backends import llamacpp, ollama
 from quanterpretation.backends.base import Backend, BackendError, ModelInfo, find_model
 from quanterpretation.compare import Comparison, ModelChange, compare_runs
@@ -97,7 +97,7 @@ def _fail(message: str) -> NoReturn:
 
 
 def _gb(n: int | None) -> str:
-    return f"{n / 1e9:.1f} GB" if n else "-"
+    return f"{n / 1e9:.1f} GB" if n else "-"  # 0 too: a model with no KV cache shows "-"
 
 
 def _fmt(value: float | None, spec: str) -> str:
@@ -191,6 +191,63 @@ def _check_context(suite: Suite, targets: list[ModelInfo]) -> None:
                 f"{m.name} was started with a context of {m.context_length} tokens, but the suite "
                 f"asks for {needed}. Restart its server with `-c {needed}`, or lower num_ctx."
             )
+
+
+DEFAULT_CONTEXTS = (4096, 8192, 16384, 32768, 65536, 131072)
+
+
+@app.command()
+def estimate(
+    model: Annotated[
+        str,
+        typer.Argument(help="A .gguf file, or the name of an Ollama model.", metavar="MODEL"),
+    ],
+    context: Annotated[
+        int | None,
+        typer.Option("--context", "-c", min=1, help="Context size. Default: a few common sizes."),
+    ] = None,
+    slots: Annotated[
+        int, typer.Option("--slots", min=1, help="llama-server's -np (answers at once).")
+    ] = 4,
+    url: Annotated[str, typer.Option("--url", help="Ollama's address.")] = ollama.DEFAULT_URL,
+) -> None:
+    """Estimate how much memory a model needs in llama.cpp, from its GGUF file."""
+    path = Path(model).expanduser()
+    if not path.is_file():
+        if path.suffix.lower() == ".gguf":
+            _fail(f"There's no file at {path}. Check the path.")
+        try:
+            path = ollama.OllamaBackend(url).model_file(model)
+        except BackendError as e:
+            _fail(f"{model!r} isn't a file, so it was looked up in Ollama. {e}")
+    try:
+        shape = gguf.read_shape(path)
+    except gguf.GGUFError as e:
+        _fail(str(e))
+
+    longest = shape.context_length or max(DEFAULT_CONTEXTS)
+    sizes = [context] if context else [c for c in DEFAULT_CONTEXTS if c <= longest]
+    table = Table(
+        title=f"{escape(model)}: {shape.architecture}, {shape.layers} layers",
+        box=box.SIMPLE_HEAD,
+        caption=f"llama-server with -np {slots} and an f16 cache. Working space is a rough guide.",
+    )
+    for heading in ("Context", "Weights", "KV cache", "Working", "Total"):
+        table.add_column(heading, justify="right")
+    for size in sizes:
+        e = gguf.estimate(shape, size, slots)
+        table.add_row(
+            f"{size:,}", _gb(e.weights), _gb(e.kv_cache), _gb(e.working), f"[bold]{_gb(e.total)}"
+        )
+    console.print(table)
+    per_token = gguf.kv_bytes_per_token(shape) / 1024
+    note = f"The KV cache needs {per_token:,.0f} KB per token of context"
+    if shape.sliding_window:
+        note += (
+            f" in its full-attention layers. {sum(shape.sliding)} of its layers only remember "
+            f"the last {shape.sliding_window:,} tokens, so they stop growing"
+        )
+    console.print(f"{note}. Trained for up to {longest:,} tokens.", highlight=False)
 
 
 @app.command()
@@ -545,7 +602,7 @@ def _summary_table(summaries: list[ModelSummary]) -> Table:
         pad_edge=False,
         padding=(0, 1, 0, 0),
         caption="★ = no other model does as well on both speed and pass rate. Speeds are medians. "
-        "TTFT counts thinking as the first tokens. ~ = the model file's size, not measured.",
+        "TTFT counts thinking as the first tokens. ~ = estimated, not measured.",
     )
     # Numbers are never cut short: on a narrow terminal only a long model name wraps.
     table.add_column("", no_wrap=True)

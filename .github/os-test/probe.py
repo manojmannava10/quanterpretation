@@ -91,7 +91,8 @@ def db(path: str) -> None:
             "SELECT model, COUNT(*) n, SUM(passed) passed, SUM(error IS NOT NULL) errors, "
             "SUM(memory_bytes IS NULL) no_mem, AVG(memory_bytes) mem, AVG(ttft_s) ttft, "
             "AVG(tokens_per_s) tps, AVG(total_s) total, SUM(reused) reused, "
-            "MIN(ttft_s) min_ttft, SUM(tokens_per_s IS NULL OR tokens_per_s = 0) zero_tps "
+            "MIN(ttft_s) min_ttft, MIN(memory_estimated) est_min, MAX(memory_estimated) est_max, "
+            "SUM(tokens_per_s IS NULL OR tokens_per_s = 0) zero_tps "
             "FROM results WHERE run_id = ? GROUP BY model",
             (run["id"],),
         ):

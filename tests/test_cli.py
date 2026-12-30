@@ -439,3 +439,43 @@ def test_output_in_a_non_utf8_code_page_does_not_crash() -> None:
     stream.write("★ A → B")
     stream.flush()
     assert raw.getvalue().decode("utf-8") == "★ A → B"
+
+
+# --- estimate -------------------------------------------------------------------------------
+
+
+def test_estimate_from_a_file(tmp_path):
+    from tests.test_gguf import llama, write_gguf
+
+    path = write_gguf(tmp_path / "m.gguf", llama(**{"llama.context_length": 8192}))
+    result = runner.invoke(app, ["estimate", str(path)])
+    assert result.exit_code == 0, result.output
+    assert "llama, 32 layers" in result.output
+    assert "4,096" in result.output and "8,192" in result.output
+    assert "16,384" not in result.output  # longer than it was trained for
+    assert "128 KB per token" in result.output
+    one = runner.invoke(app, ["estimate", str(path), "--context", "16384"])
+    assert "16,384" in one.output and "4,096" not in one.output
+
+
+def test_estimate_an_ollama_model(respx_mock, tmp_path):
+    from tests.test_gguf import llama, write_gguf
+
+    path = write_gguf(tmp_path / "blob", llama())
+    respx_mock.post(f"{OLLAMA}/api/show").respond(
+        json={"modelfile": f"# comment\nFROM {path}\nTEMPLATE x"}
+    )
+    result = runner.invoke(app, ["estimate", "tiny:q4", "-c", "4096"])
+    assert result.exit_code == 0, result.output
+    assert "0.5 GB" in result.output  # the KV cache
+
+
+def test_estimate_explains_what_went_wrong(respx_mock, tmp_path):
+    assert "no file at" in runner.invoke(app, ["estimate", "gone.gguf"]).output
+    respx_mock.post(f"{OLLAMA}/api/show").respond(404, json={"error": "model 'x' not found"})
+    result = runner.invoke(app, ["estimate", "x"])
+    assert result.exit_code == 1
+    assert "looked up in Ollama" in result.output and "ollama pull x" in result.output
+    text = tmp_path / "notes.txt"
+    text.write_text("hello")
+    assert "isn't a GGUF model file" in runner.invoke(app, ["estimate", str(text)]).output
