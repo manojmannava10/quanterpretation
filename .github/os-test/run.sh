@@ -44,6 +44,7 @@ cd "$WORK" || exit 1
 step version ok $QT --help
 for p in starter developer office analyst support; do step "init-$p" ok $QT init "$p"; done
 step init-again fail $QT init starter
+cp "$REPO/suites/smoke.yaml" smoke.yaml
 step run-missing-suite fail $QT run nope.yaml --all
 step db-in-missing-folder fail $QT run starter.yaml --all --db "no/such/folder/x.db"
 
@@ -72,8 +73,8 @@ step pull-m1 ok ollama pull $M1
 step pull-m2 ok ollama pull $M2
 
 step models ok $QT models
+step db-in-missing-folder-up fail $QT run smoke.yaml --models $M2 --db "no/such/folder/x.db"
 step run-unknown-model fail $QT run starter.yaml --models $M1,no-such-model:1b
-cp "$REPO/suites/smoke.yaml" smoke.yaml
 step run-smoke ok $QT run smoke.yaml --models $M1,$M2 --repeats 1 --no-think
 step run-smoke-cached ok $QT run smoke.yaml --models $M1,$M2 --repeats 1 --no-think
 step run-starter ok $QT run starter.yaml --models $M1,$M2 --repeats 1 --no-think
@@ -107,9 +108,14 @@ case "$RUNNER_OS" in
   macOS) PATTERN='bin-macos-arm64\.(zip|tar\.gz)$' ;;
   Windows) PATTERN='bin-win-cpu-x64\.zip$' ;;
 esac
-ASSET=$(gh release view -R ggml-org/llama.cpp --json assets -q '.assets[].name' | grep -E "$PATTERN" | head -1)
-echo "llama.cpp asset: $ASSET" >"$OUT/logs/install-llamacpp.log"
-if [[ -n $ASSET ]] && gh release download -R ggml-org/llama.cpp -p "$ASSET" -D "$LC" >>"$OUT/logs/install-llamacpp.log" 2>&1; then
+# The newest release can be a placeholder, or still building: use the newest with our build.
+ASSET="" TAG=""
+for t in $(gh release list -R ggml-org/llama.cpp --limit 10 --json tagName -q '.[].tagName'); do
+  ASSET=$(gh release view -R ggml-org/llama.cpp "$t" --json assets -q '.assets[].name' | grep -E "$PATTERN" | head -1)
+  [[ -n $ASSET ]] && TAG=$t && break
+done
+echo "llama.cpp asset: $TAG $ASSET" >"$OUT/logs/install-llamacpp.log"
+if [[ -n $ASSET ]] && gh release download -R ggml-org/llama.cpp "$TAG" -p "$ASSET" -D "$LC" >>"$OUT/logs/install-llamacpp.log" 2>&1; then
   (cd "$LC" && if [[ $ASSET == *.zip ]]; then unzip_to "$ASSET" .; else tar xzf "$ASSET"; fi)
   chmod -R +x "$LC" 2>/dev/null  # zipfile drops the executable bit
   SERVER=$(find "$LC" -name 'llama-server' -o -name 'llama-server.exe' | head -1)
