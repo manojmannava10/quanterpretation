@@ -219,3 +219,38 @@ def test_several_checks_on_one_answer():
     ]
     assert "2 answers · 3 checks" in page(rows)
     assert "checks</p>" not in page([row()])
+
+
+def test_failed_answers_are_listed_next_to_the_reason():
+    rows = [
+        row("m", "sum", 1, False, output="<b>42.</b>", detail="expected 42"),
+        row("m", "sum", 2, False, output="<b>42.</b>", detail="expected 42"),
+        row("m", "many", 1, output="Dear", checks={"tone": ("w", False), "name": ("w", True)}),
+        row("m", "gone", 1, False, error="timeout"),
+        row("m", "fine", 1),
+        row("perfect", "sum", 1),
+    ]
+    (failures,) = build_context(RUN, rows)["failures"]
+    assert (failures["model"], failures["count"]) == ("m", 3)
+    assert [(a["test"], a["repeats"]) for a in failures["answers"]] == [
+        ("sum", [1, 2]),
+        ("many", [1]),
+    ]
+    html = page(rows)
+    assert "<pre>&lt;b&gt;42.&lt;/b&gt;</pre>" in html
+    assert "<pre>expected 42</pre>" in html and "<pre>tone: why</pre>" in html
+    assert "quanterpretation review run-1" in html
+    assert "Failed answers" not in page([row("perfect")])
+
+
+def test_leaderboard_shows_hand_marks_and_time_per_correct_answer():
+    rows = [
+        row("m", "a", total_s=2.0),
+        row("m", "b", total_s=2.0, by_hand=True),
+        row("m", "c", total_s=2.0, passed=False),
+    ]
+    html = page(rows)
+    assert "<small>1 by hand</small><small>33.3% without</small>" in html
+    assert "20.0<small>3.00 s per correct</small>" in html
+    assert build_context(RUN, rows)["data"]["answers"][1][0][0]["by_hand"]
+    assert " by hand</small>" not in page()

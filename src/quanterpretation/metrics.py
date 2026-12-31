@@ -19,6 +19,7 @@ class ModelSummary:
     answers: int
     total: int  # checks, which is the same as answers unless a test has several
     passed: int
+    by_hand: int  # of those passed, how many the user marked correct after the check failed them
     errors: int
     cut_off: int  # answers that failed after running into max_tokens
     reused: int
@@ -42,6 +43,16 @@ class ModelSummary:
     @property
     def pass_rate(self) -> float:
         return self.passed / self.total if self.total else 0.0
+
+    @property
+    def raw_pass_rate(self) -> float:
+        """The pass rate from the checks alone, without the user's hand marks."""
+        return (self.passed - self.by_hand) / self.total if self.total else 0.0
+
+    @property
+    def time_per_correct_s(self) -> float | None:
+        """Seconds spent for each correct answer, counting the time wrong and failed ones took."""
+        return 60 / self.correct_per_min if self.correct_per_min else None
 
     @property
     def gpu_percent(self) -> int | None:
@@ -139,6 +150,7 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
         answers=len(rows),
         total=len(checks),
         passed=sum(c.passed for c in checks),
+        by_hand=sum(c.by_hand for c in checks),
         errors=len(rows) - len(ok),
         cut_off=sum(r.cut_off for r in rows),
         reused=sum(r.reused for r in rows),

@@ -96,6 +96,7 @@ def build_context(
             }
             for test in tests
         ],
+        "failures": [f for m in models if (f := _failures(m, rows))],
         "repeated": any(s.consistency is not None for s in summaries),
         "flaky": [
             {"test": label, "model": s.model, "verdicts": verdicts}
@@ -205,6 +206,27 @@ def _cell(group: list[ResultRow]) -> dict[str, Any] | None:
     return {"status": status, "icon": icon, "label": label, "passed": passed, "total": total}
 
 
+def _failures(model: str, rows: Sequence[ResultRow]) -> dict[str, Any] | None:
+    """A model's failed answers. Repeats with the same answer and verdict are shown once."""
+    groups: dict[tuple[Any, ...], dict[str, Any]] = {}
+    count = 0
+    for r in sorted((r for r in rows if r.model == model), key=lambda r: r.repeat):
+        failed = [(c.name, c.detail) for c in r.checks if not c.passed]
+        if r.error is not None or not failed:
+            continue
+        count += 1
+        group = groups.setdefault(
+            (r.test_id, r.output, *failed),
+            {"test": r.test_id, "output": r.output, "failed": failed, "repeats": []},
+        )
+        group["repeats"].append(r.repeat)
+    if not groups:
+        return None
+    order = {test: i for i, test in enumerate(dict.fromkeys(r.test_id for r in rows))}
+    answers = sorted(groups.values(), key=lambda g: (order[g["test"]], g["repeats"]))
+    return {"model": model, "count": count, "answers": answers}
+
+
 def _point(s: ModelSummary) -> dict[str, Any]:
     return {
         "model": s.model,
@@ -223,6 +245,7 @@ def _answer(r: ResultRow) -> dict[str, Any]:
     return {
         "repeat": r.repeat,
         "passed": r.passed,
+        "by_hand": any(c.by_hand for c in r.checks),
         "scorer": r.scorer,
         "detail": r.detail,
         "checks": [asdict(c) for c in r.checks] if r.checks_json else None,

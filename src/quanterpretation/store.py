@@ -3,11 +3,12 @@ its partial data."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 import uuid
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -53,6 +54,13 @@ CREATE TABLE IF NOT EXISTS results (
     error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_results_run ON results(run_id);
+CREATE TABLE IF NOT EXISTS hand_marks (
+    scope TEXT NOT NULL,
+    test_id TEXT NOT NULL,
+    check_name TEXT NOT NULL,
+    answer_hash TEXT NOT NULL,
+    PRIMARY KEY (scope, test_id, check_name, answer_hash)
+);
 """
 
 # Added after the first release. Older databases get them on open, so no results are lost.
@@ -82,6 +90,14 @@ class CheckResult:
     scorer: str
     passed: bool
     detail: str
+    by_hand: bool = False  # the check failed it, but the user marked it correct
+
+
+def checks_detail(checks: list[CheckResult]) -> str:
+    """The one-line verdict on an answer with several checks."""
+    failed = [str(c.name) for c in checks if not c.passed]
+    detail = f"{len(checks) - len(failed)} of {len(checks)} checks passed"
+    return f"{detail}. Failed: {', '.join(failed)}" if failed else detail
 
 
 @dataclass
@@ -114,24 +130,70 @@ class ResultRow:
     thinking_s: float | None = None  # how long it thought before answering; None if it didn't
     memory_estimated: int = 0  # 0: measured, 1: the model file's size, 2: estimated from the file
     memory_gpu_bytes: int | None = None  # how much of memory_bytes was in GPU memory, if known
+    by_hand: bool = False  # like CheckResult.by_hand. Not a column: it comes from hand_marks
 
     @property
     def checks(self) -> list[CheckResult]:
         if self.checks_json:
             return [CheckResult(**c) for c in json.loads(self.checks_json)]
-        return [CheckResult(None, self.category, self.scorer, self.passed, self.detail)]
+        return [
+            CheckResult(
+                None, self.category, self.scorer, self.passed, self.detail, by_hand=self.by_hand
+            )
+        ]
 
     @property
     def cut_off(self) -> bool:
         """Failed after hitting max_tokens. The runner notes that at the end of `detail`."""
-        return bool(re.search(r" \[[^\]]* at max_tokens=\d+\]$", self.detail or ""))
+        return not self.passed and bool(_CUT_OFF_NOTE.search(self.detail or ""))
 
     def label(self, check: CheckResult) -> str:
         """How reports name one check, e.g. "refund-case: total"."""
         return f"{self.test_id}: {check.name}" if check.name else self.test_id
 
 
-_RESULT_COLUMNS = [f.name for f in fields(ResultRow)]
+_CUT_OFF_NOTE = re.compile(r" \[[^\]]* at max_tokens=\d+\]$")
+_RESULT_COLUMNS = [f.name for f in fields(ResultRow) if f.name != "by_hand"]
+
+
+def mark_key(row: ResultRow, check: CheckResult) -> tuple[str, str, str, str]:
+    """What a hand mark belongs to: one check on exactly this answer.
+
+    settings_hash covers the model and the prompt, so a mark follows an answer that a later run
+    reuses, but not to a test whose prompt changed.
+    """
+    answer = hashlib.sha256((row.output or "").encode("utf-8", "surrogatepass")).hexdigest()
+    return row.settings_hash or row.run_id, row.test_id, check.name or "", answer
+
+
+def _apply_marks(row: ResultRow, marks: set[tuple[str, str, str, str]]) -> ResultRow:
+    """Count checks the user marked correct as passed. The saved verdict isn't changed."""
+    if row.error is not None or not marks:
+        return row
+    checks = [
+        replace(
+            c,
+            passed=True,
+            by_hand=True,
+            detail=f"marked correct by hand. The check said: {c.detail}",
+        )
+        if not c.passed and mark_key(row, c) in marks
+        else c
+        for c in row.checks
+    ]
+    if not any(c.by_hand for c in checks):
+        return row
+    if not row.checks_json:
+        return replace(row, passed=True, score=1.0, detail=checks[0].detail, by_hand=True)
+    passed = all(c.passed for c in checks)
+    note = _CUT_OFF_NOTE.search(row.detail or "")
+    return replace(
+        row,
+        passed=passed,
+        score=sum(c.passed for c in checks) / len(checks),
+        detail=checks_detail(checks) + (note.group() if note and not passed else ""),
+        checks_json=json.dumps([asdict(c) for c in checks]),
+    )
 
 
 def _to_row(record: sqlite3.Row) -> ResultRow:
@@ -219,12 +281,30 @@ class Store:
         ).fetchone()
         return (bool(record[0]), record[1], record[2]) if record else None
 
+    def set_mark(self, row: ResultRow, check: CheckResult, correct: bool) -> None:
+        """Mark a failed check correct by hand, or go back to the check's own verdict."""
+        self.conn.execute(
+            "INSERT OR IGNORE INTO hand_marks (scope, test_id, check_name, answer_hash) "
+            "VALUES (?, ?, ?, ?)"
+            if correct
+            else "DELETE FROM hand_marks WHERE scope = ? AND test_id = ? AND check_name = ? "
+            "AND answer_hash = ?",
+            mark_key(row, check),
+        )
+        self.conn.commit()
+
     def results(self, run_id: str) -> list[ResultRow]:
+        """A run's results, with the user's hand marks applied."""
         cur = self.conn.execute(
             f"SELECT {', '.join(_RESULT_COLUMNS)} FROM results WHERE run_id = ? ORDER BY id",
             (run_id,),
         )
-        return [_to_row(r) for r in cur.fetchall()]
+        rows = [_to_row(r) for r in cur.fetchall()]
+        marks = self.conn.execute(
+            "SELECT scope, test_id, check_name, answer_hash FROM hand_marks"
+        ).fetchall()
+        known = {tuple(m) for m in marks}
+        return [_apply_marks(r, known) for r in rows]
 
     def find_reusable(
         self, model: str, test_id: str, repeat: int, settings_hash: str

@@ -512,3 +512,81 @@ def test_ctrl_c_says_the_finished_results_were_kept(fake_ollama, write_suite, tm
     assert "carry on where this stopped" in one_line(result.output)
     with Store(db) as store:
         assert len(store.results(store.latest_run_id() or "")) == 1
+
+
+def review(db, *args, typed="") -> str:
+    result = CliRunner().invoke(app, ["review", "--db", str(db), *args], input=typed)
+    assert result.exit_code == 0, result.output
+    return one_line(result.output)
+
+
+def test_review_marks_right_answers_and_undoes_it(tmp_path):
+    db = tmp_path / "r.db"
+    rows = [
+        row("m", "a", passed=False, output="42\x1b[2J.", detail="expected 42"),
+        row("m", "a", repeat=2, passed=False, output="42\x1b[2J.", detail="expected 42"),
+        row("m", "b", passed=False, output="wrong", detail="expected right"),
+        row("m", "c"),
+        row("m", "d", passed=False, error="timeout"),
+        row("other", "a", passed=False, output="nope"),
+    ]
+    run_id = save_run(db, rows)
+
+    out = review(db, "--model", "m", typed="maybe\ny\nn\n")
+    assert "1 of 2" in out and "expected 42" in out and "nope" not in out  # repeats asked once
+    assert "\x1b[2J" not in out  # answers can't control the terminal
+    assert "Type y for yes" in out
+    assert "Saved 1 mark." in out and "m: 20.0% → 60.0%" in out
+    with Store(db) as store:
+        assert [r.by_hand for r in store.results(run_id)] == [True, True] + [False] * 4
+
+    assert "Saved 0 marks." in review(db, run_id, typed="q\n")
+    assert "Took back 1 mark." in review(db, "--undo", typed="y\n")
+    assert "no answers marked by hand" in review(db, "--undo")
+    with Store(db) as store:
+        assert not any(r.by_hand for r in store.results(run_id))
+
+
+def test_review_errors_say_what_to_do(tmp_path):
+    missing = tmp_path / "none.db"
+    result = CliRunner().invoke(app, ["review", "--db", str(missing)])
+    assert result.exit_code == 1 and "Run a suite first" in one_line(result.output)
+    assert not missing.exists()
+
+    db = tmp_path / "r.db"
+    save_run(db, [row("m")])
+    assert "no failed answers to review" in review(db)
+    result = CliRunner().invoke(app, ["review", "--db", str(db), "--model", "x"])
+    assert result.exit_code == 1 and "It has: m." in one_line(result.output)
+
+
+def test_marks_carry_over_to_a_run_that_reuses_the_answer(fake_ollama, write_suite, tmp_path):
+    db = tmp_path / "r.db"
+    fake_ollama.answer = lambda model, prompt: "not what the check wants"
+    command = ["run", str(write_suite(SIMPLE_SUITE)), "--models", "tiny:q4", "--db", str(db)]
+    first = CliRunner().invoke(app, command)
+    assert "quanterpretation review" in one_line(first.output)
+    review(db, typed="y\n" * 10)
+    second = one_line(CliRunner().invoke(app, command).output)
+    assert "Marked by hand:" in second and "or 0.0% without them" in second
+
+
+def test_saved_checks_stay_readable_by_older_versions(fake_ollama, write_suite, tmp_path):
+    suite = """
+        suite: s
+        tests:
+          - id: t
+            prompt: hi
+            checks:
+              - {name: one, check: {type: regex, pattern: ok}}
+              - {name: two, check: {type: regex, pattern: missing}}
+        """
+    db = tmp_path / "r.db"
+    command = ["run", str(write_suite(suite)), "--models", "tiny:q4", "--db", str(db)]
+    assert CliRunner().invoke(app, command).exit_code == 0
+    assert "50.0% → 100.0%" in review(db, typed="y\n")
+    with Store(db) as store:
+        (saved,) = store.conn.execute("SELECT checks_json FROM results").fetchone()
+    assert {frozenset(c) for c in json.loads(saved)} == {
+        frozenset({"name", "category", "scorer", "passed", "detail"})
+    }

@@ -294,6 +294,7 @@ Per **model** (aggregated over tests × repeats):
 - **Correct answers per minute** (headline "quality per second" metric):
   `pass_rate × (60 / mean_end_to_end_seconds_per_test)`
   Rationale: it rewards a model that is both right and fast, and a fast but wrong quantisation can't game it.
+  Wrong answers and failed generations count in that time. The report also shows it the other way round, as **time per correct answer** (`60 / correct_per_min`). Unlike tokens/s, neither depends on the tokenizer.
 - **Consistency**: the share of tests where every repeat gave the same pass/fail. Flag flaky tests.
 
 **Pareto frontier:** treat each model as a point (x = median latency, lower is better; y = pass rate, higher is better). A model is on the frontier if no other model is at least as good on both and strictly better on one. Unit-test this function carefully.
@@ -334,6 +335,12 @@ results(id INTEGER PK, run_id TEXT, model TEXT, quant TEXT, param_size TEXT,
         thinking_s REAL, memory_estimated INTEGER, memory_gpu_bytes INTEGER)
 ```
 
+```sql
+hand_marks(scope TEXT, test_id TEXT, check_name TEXT, answer_hash TEXT)  -- all four: PK
+```
+
+**Hand marks:** `review` lets the user mark a failed check as actually correct. `results` always keeps the check's own verdict; `Store.results()` applies the marks when it reads a run, so they can be undone and the pass rate without them stays known. A mark belongs to one check on one exact answer: `scope` is the settings hash (or the run id if there is none), `check_name` is empty for a test's only check, and `answer_hash` is the SHA-256 of the output. Answers that failed to generate can't be marked.
+
 For a test with several checks, `passed` means that all of them passed, and `score` is the share that did.
 
 Default location: `./quanterpretation.db`, overridable with `--db`. Results are written as they come in, so a crashed run keeps partial data. **Caching:** skip a (model, test, repeat, settings-hash) combo already in the DB unless `--no-cache` is passed. The settings hash covers everything that affects the output or its speed: prompt, system prompt, options (`think` only when it's set, so results saved before it existed stay reusable), model digest, backend version and URL, CPU and GPU. Reused results are copied into the new run, marked `reused`, and scored again with the current check. Failed generations are always retried.
@@ -349,6 +356,8 @@ quanterpretation run SUITE.yaml [--models m1,m2 | --all] [--repeats N]
                           [--db PATH] [--no-cache] [--think | --no-think]
 quanterpretation report [RUN_ID] [--out report.html] [--open]   # default: latest run
                           [--max-memory GB]     # best model within a limit
+quanterpretation review [RUN_ID] [--model NAME]  # mark failed answers that are actually correct
+                          [--undo] [--db PATH]  # --undo: take marks back
 quanterpretation compare RUN_A RUN_B            # e.g. same suite, different machines
                           [--db PATH] [--db-b PATH]   # --db-b: RUN_B's file, if it's another one
 quanterpretation estimate MODEL [--context N] [--slots N]  # memory from a .gguf or Ollama model
@@ -367,7 +376,7 @@ Make it a single self-contained file. It should be clean and readable, look good
 2. **Headline chart:** scatter of pass rate (y) vs. median latency (x). Bubble size is memory. Frontier models are highlighted and connected with a line. Hovering shows model, quant, and metrics.
 3. **Leaderboard table:** sortable, with the columns from §11.
 4. **Category breakdown:** heatmap of categories × models by pass rate. `run` prints the same as a table if the suite has several checks per answer.
-5. **Test × model grid:** pass/fail cells. Clicking a cell shows the model's output and the scorer's `detail`, for every check.
+5. **Test × model grid:** pass/fail cells. Clicking a cell shows the model's output and the scorer's `detail`, for every check. Below it, **Failed answers** lists every failed answer next to why it failed, grouped by model.
 6. **Flaky tests:** a list of checks whose result changed between repeats.
 7. **Best model for your memory:** a one-line answer for a memory limit the reader can change. Picks the highest pass rate that fits; ties go to the lower median latency. Models with nothing right or no memory reading are never picked. If a faster or smaller model may be just as good, it's named too (see "Too close to call" in §8).
 8. **Quant ladder:** the same model at different quant levels, each compared with the largest: memory, time, and which checks it loses or gains. A check counts as passed if more than half of its repeats passed. Models are matched by name with the quant suffix removed.

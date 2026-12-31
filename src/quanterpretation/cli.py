@@ -1,4 +1,4 @@
-"""Command-line interface: `init`, `models`, `run`, `report` and `compare`."""
+"""Command-line interface: `init`, `models`, `run`, `review`, `report` and `compare`."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 from rich.table import Table
+from rich.text import Text
 
 from quanterpretation import environment, gguf
 from quanterpretation.backends import llamacpp, ollama
@@ -34,7 +35,14 @@ from quanterpretation.metrics import ModelSummary, summarise
 from quanterpretation.presets import DEFAULT_PRESET, preset_names, read_preset
 from quanterpretation.report.render import render_report
 from quanterpretation.runner import ProgressEvent, run_suite, total_steps
-from quanterpretation.store import DEFAULT_DB, ResultRow, Store, StoreError
+from quanterpretation.store import (
+    DEFAULT_DB,
+    CheckResult,
+    ResultRow,
+    Store,
+    StoreError,
+    mark_key,
+)
 
 app = typer.Typer(
     help="Benchmark local LLMs on your own prompts: quality, speed and memory.",
@@ -419,12 +427,109 @@ def run(
                 f"[yellow]Flaky[/] on {s.model} (some repeats passed, some failed): "
                 f"{', '.join(s.flaky_tests)}"
             )
+        _print_hand_marks(s)
     if reused := sum(s.reused for s in summaries):
         console.print(
             f"Reused {reused} of {steps} results from earlier runs. "
             "Use --no-cache to measure them again."
         )
     console.print(f"Saved to [bold]{db}[/] as run [bold]{run_id}[/]")
+    if _to_review(rows):
+        where = "" if db == DEFAULT_DB else f' --db "{db}"'
+        console.print(
+            f"To read the failed answers and correct any wrong verdicts: "
+            f"`quanterpretation review {run_id}{escape(where)}`"
+        )
+
+
+def _print_hand_marks(s: ModelSummary) -> None:
+    if s.by_hand:
+        console.print(
+            f"[yellow]Marked by hand:[/] {s.by_hand} of the {s.passed} passed checks on "
+            f"{escape(s.model)}. Pass rate {s.pass_rate:.1%}, or {s.raw_pass_rate:.1%} without "
+            "them."
+        )
+
+
+def _to_review(rows: list[ResultRow], undo: bool = False) -> list[tuple[ResultRow, CheckResult]]:
+    """Failed checks to look at (or hand-marked ones), model by model. Same answers count once."""
+    found: dict[tuple[str, ...], tuple[ResultRow, CheckResult]] = {}
+    for row in rows:
+        if row.error is None:  # with no answer there's nothing to mark
+            for check in row.checks:
+                if check.by_hand if undo else not check.passed:
+                    found.setdefault((row.model, *mark_key(row, check)), (row, check))
+    models = list(dict.fromkeys(r.model for r in rows))
+    return sorted(found.values(), key=lambda item: models.index(item[0].model))
+
+
+def _printable(text: str) -> Text:
+    """Model output as plain text, without control codes that could change the terminal."""
+    return Text(
+        "".join(c if c in "\n\t" or c.isprintable() else "\N{REPLACEMENT CHARACTER}" for c in text)
+    )
+
+
+def _ask(question: str) -> str:
+    while True:
+        reply = typer.prompt(f"{question} [y/n/q]", default="n", show_default=False)
+        if (reply := reply.strip().lower()[:1]) in ("y", "n", "q"):
+            return reply
+        console.print("Type y for yes, n for no, or q to stop.")
+
+
+@app.command()
+def review(
+    run_id: Annotated[
+        str | None,
+        typer.Argument(help="Run to review. Default: the latest run.", metavar="[RUN_ID]"),
+    ] = None,
+    model: Annotated[str | None, typer.Option("--model", help="Only this model's answers.")] = None,
+    undo: Annotated[
+        bool, typer.Option("--undo", help="Go through the answers you marked, to take marks back.")
+    ] = False,
+    db: Annotated[Path, typer.Option("--db", help="SQLite results file.")] = DEFAULT_DB,
+) -> None:
+    """Go through the failed answers and mark the ones that are actually correct."""
+    try:
+        chosen, _, rows = _load_run_or_latest(db, run_id)
+        models = list(dict.fromkeys(r.model for r in rows))
+        if model is not None and model not in models:
+            _fail(f"Run {chosen} has no model called {model}. It has: {', '.join(models)}.")
+        shown = [r for r in rows if model in (None, r.model)]
+        items = _to_review(shown, undo)
+        if not items:
+            nothing = "answers marked by hand" if undo else "failed answers to review"
+            console.print(f"Run {chosen} has no {nothing}.")
+            return
+        changed = 0
+        with Store(db) as store:
+            for i, (row, check) in enumerate(items, 1):
+                label = Text(f"{i} of {len(items)}  {row.model}  {row.label(check)}", style="bold")
+                console.print()
+                console.print(label)
+                console.print("[dim]Model's answer[/]")
+                console.print(_printable(row.output or "(empty)"))
+                console.print("[dim]Check[/]" if undo else "[dim]Why it failed[/]")
+                console.print(_printable(check.detail))
+                reply = _ask("Take the mark back?" if undo else "Is this answer actually correct?")
+                if reply == "q":
+                    break
+                if reply == "y":
+                    store.set_mark(row, check, correct=not undo)  # saved straight away
+                    changed += 1
+            after = summarise([r for r in store.results(chosen) if model in (None, r.model)])
+    except StoreError as e:  # not RuntimeError: typer.Exit is one
+        _fail(str(e))
+    done = "Took back" if undo else "Saved"
+    console.print(f"\n{done} {changed} mark{'' if changed == 1 else 's'}.")
+    if not changed:
+        return
+    before = {s.model: s.pass_rate for s in summarise(shown)}
+    for s in after:
+        if s.pass_rate != before[s.model]:
+            console.print(f"{escape(s.model)}: {before[s.model]:.1%} → {s.pass_rate:.1%}")
+    console.print("Run `quanterpretation report` again to update the report.")
 
 
 @app.command()
@@ -445,27 +550,10 @@ def report(
     """Turn a saved run into a single HTML file you can open or share."""
     if max_memory is not None and not 0 < max_memory < float("inf"):
         _fail("--max-memory must be a number of GB above 0, e.g. --max-memory 8.")
-    # Opening a missing database would create an empty one.
-    if not db.is_file():
-        _fail(
-            f"No results database at {db}. Run a suite first with `quanterpretation run`, "
-            "or point to an existing one with --db."
-        )
     try:
-        with Store(db) as store:
-            chosen = run_id or store.latest_run_id()
-            if chosen is None:
-                _fail(f"{db} has no results yet. Run a suite first with `quanterpretation run`.")
-            run_info = store.get_run(chosen)
-            if run_info is None:
-                latest = store.latest_run_id()
-                hint = f" The latest run is {latest}." if latest else ""
-                _fail(f"Run {chosen} isn't in {db}.{hint} Leave out the run id to use the latest.")
-            rows = store.results(chosen)
+        chosen, run_info, rows = _load_run_or_latest(db, run_id)
     except StoreError as e:  # not RuntimeError: typer.Exit is one
         _fail(str(e))
-    if not rows:
-        _fail(f"Run {chosen} stopped before saving any results. Run the suite again.")
 
     try:
         out.write_text(render_report(run_info, rows, max_memory), encoding="utf-8")
@@ -500,6 +588,30 @@ def _skills_table(summaries: list[ModelSummary]) -> Table:
 def _run_line(run: dict[str, Any]) -> str:
     started = datetime.fromisoformat(run["started_at"]).astimezone()
     return f"{run['id']}  {run['suite_name']}, {started.day} {started:%b %Y %H:%M}"
+
+
+def _load_run_or_latest(
+    db: Path, run_id: str | None
+) -> tuple[str, dict[str, Any], list[ResultRow]]:
+    # Opening a missing database would create an empty one.
+    if not db.is_file():
+        _fail(
+            f"No results database at {db}. Run a suite first with `quanterpretation run`, "
+            "or point to an existing one with --db."
+        )
+    with Store(db) as store:
+        chosen = run_id or store.latest_run_id()
+        if chosen is None:
+            _fail(f"{db} has no results yet. Run a suite first with `quanterpretation run`.")
+        run_info = store.get_run(chosen)
+        if run_info is None:
+            latest = store.latest_run_id()
+            hint = f" The latest run is {latest}." if latest else ""
+            _fail(f"Run {chosen} isn't in {db}.{hint} Leave out the run id to use the latest.")
+        rows = store.results(chosen)
+    if not rows:
+        _fail(f"Run {chosen} stopped before saving any results. Run the suite again.")
+    return chosen, run_info, rows
 
 
 def _load_run(db: Path, run_id: str) -> tuple[dict[str, Any], list[ResultRow]]:
@@ -557,6 +669,11 @@ def compare(
         console.print(f"Only in one run, so not counted: {', '.join(result.skipped_tests)}")
     if result.skipped_models:
         console.print(f"Models only in one run: {', '.join(result.skipped_models)}")
+    if any(c.before.by_hand or c.after.by_hand for c in result.changes):
+        console.print(
+            "[yellow]Note:[/] these pass rates include answers marked correct by hand, and a mark "
+            "only counts for the exact answer it was given to."
+        )
     if reused := sum(c.after.reused for c in result.changes):
         total = sum(c.after.answers for c in result.changes)
         console.print(
@@ -613,7 +730,8 @@ def _summary_table(summaries: list[ModelSummary]) -> Table:
         pad_edge=False,
         padding=(0, 1, 0, 0),
         caption="★ = no other model does as well on both speed and pass rate. Speeds are medians. "
-        "TTFT counts thinking as the first tokens. ~ = estimated, not measured.",
+        "TTFT counts thinking as the first tokens. Correct/min counts the time spent on wrong "
+        "and failed answers too. ~ = estimated, not measured.",
     )
     # Numbers are never cut short: on a narrow terminal only a long model name wraps.
     table.add_column("", no_wrap=True)

@@ -32,7 +32,7 @@ from quanterpretation.backends.base import (
 from quanterpretation.config import LlmJudgeCheck, Settings, Suite, SuiteTest
 from quanterpretation.scorers import ScoreResult, score_checks, score_output
 from quanterpretation.scorers.llm_judge import NOT_JUDGED, SCHEMA, judge, verdict_key
-from quanterpretation.store import CheckResult, ResultRow, Store
+from quanterpretation.store import CheckResult, ResultRow, Store, checks_detail
 
 WARMUP_PROMPT = "Reply with the single word: ready"
 WARMUP_MAX_TOKENS = 8
@@ -304,7 +304,10 @@ def _mark_failed(row: ResultRow, test: SuiteTest) -> None:
 
 
 def _set_checks(row: ResultRow, results: list[CheckResult]) -> None:
-    row.checks_json = json.dumps([dataclasses.asdict(c) for c in results])
+    saved = [dataclasses.asdict(c) for c in results]
+    for check in saved:
+        del check["by_hand"]  # kept in hand_marks; v0.1.4 and older can't read it here
+    row.checks_json = json.dumps(saved)
 
 
 def _score(row: ResultRow, job: _Job) -> None:
@@ -314,12 +317,9 @@ def _score(row: ResultRow, job: _Job) -> None:
         row.scorer = MULTIPLE
         results = score_checks(row.output or "", job.test.checks, job.test.category)
         _set_checks(row, results)
-        failed = [str(c.name) for c in results if not c.passed]
-        passed = len(results) - len(failed)
-        detail = f"{passed} of {len(results)} checks passed"
-        if failed:
-            detail += f". Failed: {', '.join(failed)}"
-        _set_verdict(row, job, ScoreResult(not failed, passed / len(results), detail))
+        passed = sum(c.passed for c in results)
+        verdict = ScoreResult(passed == len(results), passed / len(results), checks_detail(results))
+        _set_verdict(row, job, verdict)
         return
     row.scorer = check.type
     if not isinstance(check, LlmJudgeCheck):

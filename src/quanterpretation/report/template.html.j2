@@ -105,6 +105,14 @@ pre { margin: 6px 0 0; padding: 12px; border-radius: 8px; background: var(--page
 .note { font-size: 13px; margin-top: 12px; }
 h3.ladder { font-size: 15px; margin: 20px 0 0; overflow-wrap: anywhere; }
 .ids { overflow-wrap: anywhere; min-width: 120px; }
+.failures { margin-top: 12px; }
+.failures summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.failure { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; padding: 12px 0; border-bottom: 1px solid var(--grid); }
+.failure:last-child { border-bottom: 0; }
+.failure > * { min-width: 0; }
+.failure h3 { grid-column: 1 / -1; font-size: 15px; margin: 0; overflow-wrap: anywhere; }
+.failure pre { max-height: 320px; overflow-y: auto; }
+@media (max-width: 640px) { .failure { grid-template-columns: 1fr; } }
 footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 </style>
 </head>
@@ -165,7 +173,7 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 
 <section>
   <h2>Leaderboard</h2>
-  <p class="sub"><span class="star">★</span> marks the best trade-offs. Speeds are medians. The small print under time is the fastest and slowest answer.{% if summaries | selectattr('thought') | list %} A thinking model's first token is the start of its thinking; the small print says how long it thought before answering.{% endif %}{% if summaries | selectattr('memory_estimated', 'equalto', 2) | list %} “Estimate” means llama.cpp didn't report memory use, so it was worked out from the model file: weights, the memory for the server's context, and working space.{% endif %}{% if summaries | selectattr('memory_estimated', 'equalto', 1) | list %} “File size” means llama.cpp didn't report memory use and the model file couldn't be read from here, so it shows the file's size. The context needs more on top.{% endif %}{% if summaries | selectattr('gpu_percent', 'ne', none) | list %} “% on GPU” means the model didn't all fit in GPU memory, so the rest ran from system RAM, which is slower.{% endif %}{% if too_close %} “Gap could be luck” means there are too few checks to be sure the top model is really better.{% endif %}</p>
+  <p class="sub"><span class="star">★</span> marks the best trade-offs. Speeds are medians. The small print under time is the fastest and slowest answer. Correct/min and the time per correct answer count the time spent on wrong and failed answers too, so they're fairer than tokens/s, which depends on how each model splits text into tokens.{% if summaries | selectattr('by_hand') | list %} “By hand” counts checks that failed but were marked correct by a person; “without” is the pass rate if they still counted as wrong.{% endif %}{% if summaries | selectattr('thought') | list %} A thinking model's first token is the start of its thinking; the small print says how long it thought before answering.{% endif %}{% if summaries | selectattr('memory_estimated', 'equalto', 2) | list %} “Estimate” means llama.cpp didn't report memory use, so it was worked out from the model file: weights, the memory for the server's context, and working space.{% endif %}{% if summaries | selectattr('memory_estimated', 'equalto', 1) | list %} “File size” means llama.cpp didn't report memory use and the model file couldn't be read from here, so it shows the file's size. The context needs more on top.{% endif %}{% if summaries | selectattr('gpu_percent', 'ne', none) | list %} “% on GPU” means the model didn't all fit in GPU memory, so the rest ran from system RAM, which is slower.{% endif %}{% if too_close %} “Gap could be luck” means there are too few checks to be sure the top model is really better.{% endif %}</p>
   <div class="scroll">
   <table id="leaderboard">
     <thead><tr>
@@ -178,8 +186,8 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
       <tr>
         <th scope="row" data-v="{{ s.model }}">{{ s.model }}{% if s.on_frontier %} <span class="star" role="img" aria-label="best trade-off">★</span>{% endif %}{% if s.errors %}<small>{{ s.errors }} of {{ s.answers }} answers failed to generate (counted as wrong)</small>{% endif %}{% if s.cut_off %}<small>{{ s.cut_off }} of {{ s.answers }} answers hit max_tokens (raise it for a fair score)</small>{% endif %}</th>
         <td data-v="{{ s.quant or '' }}">{{ s.quant or '–' }}</td>
-        <td class="n" data-v="{{ s.pass_rate }}">{{ (s.pass_rate * 100) | num('.0f', '%') }}<small>{{ s.passed }} of {{ s.total }}</small>{% if s.model in too_close %}<small>gap could be luck</small>{% endif %}</td>
-        <td class="n" data-v="{{ s.correct_per_min if s.correct_per_min is not none else '' }}">{{ s.correct_per_min | num('.1f') }}</td>
+        <td class="n" data-v="{{ s.pass_rate }}">{{ (s.pass_rate * 100) | num('.0f', '%') }}<small>{{ s.passed }} of {{ s.total }}</small>{% if s.by_hand %}<small>{{ s.by_hand }} by hand</small><small>{{ (s.raw_pass_rate * 100) | num('.1f', '%') }} without</small>{% endif %}{% if s.model in too_close %}<small>gap could be luck</small>{% endif %}</td>
+        <td class="n" data-v="{{ s.correct_per_min if s.correct_per_min is not none else '' }}">{{ s.correct_per_min | num('.1f') }}{% if s.time_per_correct_s is not none %}<small>{{ s.time_per_correct_s | num('.2f', ' s') }} per correct</small>{% endif %}</td>
         <td class="n" data-v="{{ s.median_tokens_per_s if s.median_tokens_per_s is not none else '' }}">{{ s.median_tokens_per_s | num('.1f') }}</td>
         <td class="n" data-v="{{ s.median_ttft_s if s.median_ttft_s is not none else '' }}">{{ s.median_ttft_s | num('.2f', ' s') }}{% if s.median_thinking_s is not none %}<small>thinks {{ s.median_thinking_s | num('.1f', ' s') }}</small>{% endif %}</td>
         <td class="n" data-v="{{ s.median_latency_s if s.median_latency_s is not none else '' }}">{{ s.median_latency_s | num('.2f', ' s') }}{% if s.latency_range_s %}<small>{{ s.latency_range_s[0] | num }}–{{ s.latency_range_s[1] | num('.2f', ' s') }}</small>{% endif %}</td>
@@ -271,6 +279,26 @@ footer { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
   </div>
   <p class="sub" style="font-size:13px;margin-top:12px">✓ every check passed · ✗ every check failed · ~ some passed · ! no answer was generated</p>
 </section>
+
+{% if failures %}
+<section>
+  <h2>Failed answers</h2>
+  <p class="sub">Each answer next to what the check said. Checks can be too strict, for example about formatting. To mark an answer correct by hand, run <code>quanterpretation review {{ run_id }}</code>, then make this report again.</p>
+  {% set few = failures | sum(attribute='count') <= 10 %}
+  {% for f in failures %}
+  <details class="failures"{% if few %} open{% endif %}>
+    <summary>{{ f.model }} <small>{{ f.count }} failed answer{{ '' if f.count == 1 else 's' }}</small></summary>
+    {% for a in f.answers %}
+    <div class="failure">
+      <h3>{{ a.test }}{% if repeated %} <small>repeat{{ '' if a.repeats | length == 1 else 's' }} {{ a.repeats | join(', ') }}</small>{% endif %}</h3>
+      <div><p class="why">Model's answer</p><pre>{{ a.output or '(empty)' }}</pre></div>
+      <div><p class="why">Why it failed</p>{% for name, detail in a.failed %}<pre>{% if name %}{{ name }}: {% endif %}{{ detail }}</pre>{% endfor %}</div>
+    </div>
+    {% endfor %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
 
 <section>
   <h2>Flaky tests</h2>
@@ -473,7 +501,8 @@ $("grid").addEventListener("click", (event) => {
     const good = (a.checks || []).filter((c) => c.passed).length;
     const verdict = a.error ? "! No answer" : a.passed ? "✓ Passed"
       : good ? `~ ${good} of ${a.checks.length} checks passed` : "✗ Failed";
-    box.append(el("h3", "", `Repeat ${a.repeat}: ${verdict}`));
+    const byHand = a.by_hand ? " (marked by hand)" : "";
+    box.append(el("h3", "", `Repeat ${a.repeat}: ${verdict}${byHand}`));
     const facts = [a.checks ? `${a.checks.length} checks` : a.scorer && `${a.scorer} check`, a.total_s !== null && `${a.total_s.toFixed(2)} s`,
       a.output_tokens !== null && `${a.output_tokens} token${a.output_tokens === 1 ? "" : "s"}`, a.reused && "reused from an earlier run"];
     box.append(el("small", "", facts.filter(Boolean).join(" · ")));
@@ -487,7 +516,7 @@ $("grid").addEventListener("click", (event) => {
         a.checks.forEach((c) => {
           const item = el("li", "", `${c.passed ? "✓" : "✗"} ${c.name} `);
           item.append(el("small", "", c.category));
-          if (!c.passed) item.append(el("pre", "", c.detail));
+          if (!c.passed || c.by_hand) item.append(el("pre", "", c.detail));
           list.append(item);
         });
         box.append(list);

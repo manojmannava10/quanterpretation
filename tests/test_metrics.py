@@ -195,3 +195,19 @@ def test_too_close(a, b, expected):
 def test_repeats_do_not_count_as_extra_evidence():
     rows = [row(m, "t", i, passed=m == "a") for m in ("a", "b") for i in range(10)]
     assert too_close(*summarise(rows))
+
+
+def test_time_per_correct_answer_counts_wrong_and_failed_ones():
+    rows = [
+        row(test_id="a", total_s=2.0),
+        row(test_id="b", total_s=4.0, passed=False),
+        row(test_id="c", total_s=6.0, passed=False, error="timeout"),
+    ]
+    assert summarise(rows)[0].time_per_correct_s == pytest.approx(12.0)
+    assert summarise(rows[1:])[0].time_per_correct_s is None  # nothing right
+
+
+def test_pass_rate_with_and_without_hand_marks():
+    rows = [row(test_id="a"), row(test_id="b", by_hand=True), row(test_id="c", passed=False)]
+    (s,) = summarise([*rows, row(test_id="d", passed=False)])
+    assert (s.pass_rate, s.raw_pass_rate, s.by_hand) == (0.5, 0.25, 1)

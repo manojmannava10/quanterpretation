@@ -121,8 +121,8 @@ doesn't affect the timings.
 ![Report: quality against speed, a leaderboard, and pass rates for 12 skills](docs/report.png)
 
 `quanterpretation report` writes `report.html`: a quality vs. speed chart, a sortable leaderboard,
-pass rates by category, every answer with the reason it passed or failed, and any flaky tests. It's
-one file that works offline. It also answers three questions directly:
+pass rates by category, every answer with the reason it passed or failed, a list of the failed answers, and any flaky
+tests. It's one file that works offline. It also answers three questions directly:
 
 - **Which model should I use in X GB?** Type a limit on the page, or pass `--max-memory 8` to get the
   answer in the terminal too. It picks the most accurate model that fits; ties go to the faster one.
@@ -139,6 +139,23 @@ quanterpretation report RUN_ID --out other.html # an older run (`run` prints its
 
 The file contains the models' full answers, your test names and your machine's specs, so check it
 before sharing it.
+
+## When a check gets it wrong
+
+Checks can fail an answer that's right, for example because of its formatting. To go through a run's
+failed answers and mark the right ones:
+
+```sh
+quanterpretation review                # latest run; or pass a RUN_ID, or --model NAME
+quanterpretation review --undo         # take marks back
+quanterpretation report                # make the report again with the new scores
+```
+
+For each failed answer you see what the model wrote and why the check failed it, then type `y` if it's
+actually correct. Marks are saved as you go. They count in every score, and the report also shows the
+pass rate without them. A mark belongs to that exact answer: later runs that reuse the answer keep it,
+but if the prompt, settings or answer change, it no longer counts. If you change what a check expects,
+take back marks that no longer apply. If the same check keeps getting it wrong, fix the check.
 
 ## Comparing two runs
 
@@ -191,7 +208,7 @@ and an f16 cache.
 | Column | Meaning |
 |---|---|
 | ★ | On the Pareto frontier: no other model does as well on both speed and pass rate |
-| Correct/min | Right answers per minute: pass rate x (60 / average seconds per answer) |
+| Correct/min | Right answers per minute: pass rate x (60 / average seconds per answer). Time spent on wrong and failed answers counts. The report also shows it as time per correct answer |
 | TTFT | Time to first token. For a thinking model that's the start of its thinking; the report also says how long it thought |
 | Time | Median seconds for a whole answer, thinking included |
 | Mem | Memory the loaded model uses (`~`: estimated, on llama.cpp) |
