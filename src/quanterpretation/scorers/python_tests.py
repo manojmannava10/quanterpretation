@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
-import locale
 import os
 import signal
 import subprocess
@@ -76,11 +75,15 @@ def _run(folder: Path, timeout_s: float) -> tuple[int | None, str]:
     open, and reading it would wait for that process instead of the code.
     """
     # Don't hand API keys and other secrets in our environment to model-written code.
-    env = {k: v for k in ("PATH", "SYSTEMROOT", "LANG") if (v := os.environ.get(k))}
+    # Windows needs USERPROFILE for the home folder and TEMP/TMP for its temp folder.
+    keep = ("PATH", "SYSTEMROOT", "LANG", "USERPROFILE", "TEMP", "TMP")
+    env = {k: v for k in keep if (v := os.environ.get(k))}
     stderr_path = folder.parent / f"{folder.name}-stderr"
     with stderr_path.open("wb") as stderr:
         proc = subprocess.Popen(
-            [sys.executable, "-I", "-B", str(folder / "harness.py")],
+            # -X utf8: print() and open() use UTF-8, as on Linux and macOS. On Windows non-ASCII
+            # output would fail otherwise. (-I ignores PYTHONUTF8, so it's an option.)
+            [sys.executable, "-I", "-B", "-X", "utf8", str(folder / "harness.py")],
             cwd=folder,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -96,7 +99,7 @@ def _run(folder: Path, timeout_s: float) -> tuple[int | None, str]:
         finally:
             _kill_all(proc, job)
     try:
-        text = stderr_path.read_bytes().decode(locale.getpreferredencoding(False), "replace")
+        text = stderr_path.read_bytes().decode("utf-8", "replace")  # -X utf8
     finally:
         with contextlib.suppress(OSError):  # a process we couldn't stop may still hold it
             stderr_path.unlink(missing_ok=True)

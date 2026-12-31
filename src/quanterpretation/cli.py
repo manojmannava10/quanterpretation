@@ -323,8 +323,12 @@ def run(
             "favour their own. A different judge_model is fairer."
         )
 
+    try:
+        store = Store(db)
+    except StoreError as e:
+        _fail(str(e))
     with (
-        Store(db) as store,
+        store,
         Progress(
             SpinnerColumn(),
             TextColumn("{task.description}"),

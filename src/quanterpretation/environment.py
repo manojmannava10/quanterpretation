@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import platform
 import shutil
@@ -31,7 +32,21 @@ def _cpu() -> str | None:
                     return line.split(":", 1)[1].strip()
         except OSError:
             pass
+    if system == "Windows":
+        return _windows_cpu() or platform.processor() or None
     return platform.processor() or None
+
+
+def _windows_cpu() -> str | None:
+    """The chip's name, e.g. "AMD Ryzen 7 7840U". platform.processor() only gives its family."""
+    try:
+        import winreg
+
+        key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+            return str(winreg.QueryValueEx(k, "ProcessorNameString")[0]).strip() or None
+    except (ImportError, OSError):
+        return None
 
 
 def _gpu(cpu: str | None) -> str | None:
@@ -41,10 +56,38 @@ def _gpu(cpu: str | None) -> str | None:
 
 
 def _ram_bytes() -> int | None:
+    if os.name == "nt":
+        return _windows_ram_bytes()
     try:
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (AttributeError, OSError, ValueError):
         return None
+
+
+class _MemoryStatus(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def _windows_ram_bytes() -> int | None:
+    """Windows has no sysconf; GlobalMemoryStatusEx gives the installed memory."""
+    status = _MemoryStatus()
+    status.dwLength = ctypes.sizeof(status)
+    try:
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+            return int(status.ullTotalPhys)
+    except (AttributeError, OSError):
+        pass
+    return None
 
 
 def capture() -> dict[str, Any]:

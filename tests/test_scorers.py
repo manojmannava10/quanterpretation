@@ -283,3 +283,19 @@ def test_functions_split_over_two_blocks_are_joined():
     again = "def a():\n    return 2"
     assert again not in python_code(f"```\n{first}\n```\nor\n```\n{again}\n```")
     assert "B = 2" in python_code("```\nA = 1\n```\n```\nB = 2\n```")
+
+
+def test_code_can_print_unicode_and_find_its_home_and_temp_folders():
+    code = (
+        "import pathlib, tempfile\n"
+        "print('日本 🙂 café')\n"
+        "HOME = pathlib.Path.home()\n"
+        "TMP = tempfile.mkdtemp()\n"
+    )
+    result = score_output(code, pytests("assert HOME.name and TMP"))
+    assert result.passed, result.detail
+
+
+def test_unicode_in_an_error_survives():
+    result = score_output("def f():\n    return 'é'", pytests("assert f() == 'ü', 'wänted ü'"))
+    assert "wänted ü" in result.detail

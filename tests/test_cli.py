@@ -27,6 +27,11 @@ def wide_console(monkeypatch):
     monkeypatch.setattr(cli.err_console, "width", 200)
 
 
+def one_line(output: str) -> str:
+    """Messages that name long paths (macOS temp folders) wrap even in a wide terminal."""
+    return " ".join(output.split())
+
+
 def test_models_lists_installed(fake_ollama):
     result = runner.invoke(app, ["models"])
     assert result.exit_code == 0, result.output
@@ -204,7 +209,7 @@ def test_report_without_a_database_does_not_create_one(tmp_path):
     db = tmp_path / "missing.db"
     result = runner.invoke(app, ["report", "--db", str(db)])
     assert result.exit_code == 1
-    assert "quanterpretation run" in result.output
+    assert "quanterpretation run" in one_line(result.output)
     assert not db.exists()
 
 
@@ -479,3 +484,13 @@ def test_estimate_explains_what_went_wrong(respx_mock, tmp_path):
     text = tmp_path / "notes.txt"
     text.write_text("hello")
     assert "isn't a GGUF model file" in runner.invoke(app, ["estimate", str(text)]).output
+
+
+def test_run_with_a_database_in_a_missing_folder_says_how_to_fix_it(
+    fake_ollama, write_suite, tmp_path
+):
+    db = tmp_path / "no" / "such" / "folder" / "r.db"
+    result = runner.invoke(app, ["run", str(write_suite(SIMPLE_SUITE)), "--all", "--db", str(db)])
+    assert result.exit_code == 1
+    assert "Check the folder exists" in one_line(result.output)
+    assert "Traceback" not in result.output
