@@ -380,6 +380,13 @@ def run(
                 f"{e}\nFinished results were saved to {db}. Once that's fixed, run the same "
                 "command again to carry on where this stopped."
             )
+        except KeyboardInterrupt:
+            progress.stop()
+            err_console.print(
+                f"[yellow]Stopped.[/] Finished results were saved to {escape(str(db))}. Run the "
+                "same command again to carry on where this stopped."
+            )
+            raise typer.Exit(code=130) from None  # the usual exit code for Ctrl-C
         rows = store.results(run_id)
         summaries = summarise(rows)
 

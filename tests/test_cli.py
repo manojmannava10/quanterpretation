@@ -494,3 +494,21 @@ def test_run_with_a_database_in_a_missing_folder_says_how_to_fix_it(
     assert result.exit_code == 1
     assert "Check the folder exists" in one_line(result.output)
     assert "Traceback" not in result.output
+
+
+def test_ctrl_c_says_the_finished_results_were_kept(fake_ollama, write_suite, tmp_path):
+    answers = []
+
+    def answer(model: str, prompt: str) -> str:
+        if len(answers) == 2:  # the warm-up and one test
+            raise KeyboardInterrupt
+        answers.append(prompt)
+        return "Canberra"
+
+    fake_ollama.answer = answer
+    db = tmp_path / "r.db"
+    result = runner.invoke(app, ["run", str(write_suite(SIMPLE_SUITE)), "--all", "--db", str(db)])
+    assert result.exit_code == 130
+    assert "carry on where this stopped" in one_line(result.output)
+    with Store(db) as store:
+        assert len(store.results(store.latest_run_id() or "")) == 1
