@@ -1,11 +1,9 @@
 # Exploratory end-to-end checks on Linux, Windows and macOS against real Ollama and llama.cpp.
-# Not part of normal CI: run it by hand from the Actions tab, or by pushing to os-testing.
+# Not part of normal CI (it takes about 20 minutes): run it by hand from the Actions tab.
 name: OS test
 
 on:
   workflow_dispatch:
-  push:
-    branches: [os-testing, "fix-*"]
 
 permissions:
   contents: read
