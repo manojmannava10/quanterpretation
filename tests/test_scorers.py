@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -212,11 +214,46 @@ def test_endless_loop_is_stopped():
     assert "didn't finish within 0.5s" in result.detail
 
 
+SLEEPER = (
+    "import subprocess, sys\n"
+    "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+)
+
+
 def test_background_process_holding_the_pipe_does_not_hang_the_run():
-    code = "import subprocess\nsubprocess.Popen(['sleep', '30'])\n"
     start = time.monotonic()
-    score_output(code, pytests("assert True", timeout_s=1))
+    result = score_output(f"{SLEEPER}{DOUBLE}", pytests("assert double(2) == 4", timeout_s=5))
+    assert result.passed, result.detail  # not "didn't finish": the code itself was done
+    assert time.monotonic() - start < 4
+
+
+def test_timeout_stops_processes_the_code_started(tmp_path):
+    pid_file = tmp_path / "pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid))\n"
+        "while True:\n    time.sleep(0.1)\n"
+    )
+    start = time.monotonic()
+    result = score_output(code, pytests("assert True", timeout_s=1))
+    assert "didn't finish within 1s" in result.detail
     assert time.monotonic() - start < 10
+    assert not _running(int(pid_file.read_text()))
+
+
+def _running(pid: int) -> bool:
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True)
+        return str(pid) in out.stdout
+    time.sleep(0.2)  # let the kill land
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A killed child of a finished parent can linger as a zombie until it's reaped.
+    status = Path(f"/proc/{pid}/status")
+    return not (status.exists() and "zombie" in status.read_text())
 
 
 def test_errors_do_not_give_away_the_home_folder():

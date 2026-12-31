@@ -7,6 +7,8 @@ NOT A SECURITY SANDBOX. This runs model-written code as the current user. The te
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import locale
 import os
 import signal
 import subprocess
@@ -40,7 +42,9 @@ class PythonTestsScorer:
         code = python_code(output)
         if not code.strip():
             return ScoreResult(False, 0.0, "the answer contains no code")
-        with tempfile.TemporaryDirectory(prefix="quanterpretation-") as tmp:
+        with tempfile.TemporaryDirectory(
+            prefix="quanterpretation-", ignore_cleanup_errors=True
+        ) as tmp:
             folder = Path(tmp).resolve()
             (folder / "solution.py").write_text(code, encoding="utf-8")
             (folder / "tests.py").write_text(check.tests, encoding="utf-8")
@@ -66,36 +70,74 @@ def _hide_home(text: str) -> str:
 
 
 def _run(folder: Path, timeout_s: float) -> tuple[int | None, str]:
-    """Return (exit code, stderr). The exit code is None if it timed out."""
+    """Return (exit code, stderr). The exit code is None if it timed out.
+
+    stderr goes to a file, not a pipe: a background process the code started would keep a pipe
+    open, and reading it would wait for that process instead of the code.
+    """
     # Don't hand API keys and other secrets in our environment to model-written code.
     env = {k: v for k in ("PATH", "SYSTEMROOT", "LANG") if (v := os.environ.get(k))}
-    proc = subprocess.Popen(
-        [sys.executable, "-I", "-B", str(folder / "harness.py")],
-        cwd=folder,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-        errors="replace",
-        start_new_session=True,  # its own process group, so a timeout kills children too
-    )
+    stderr_path = folder.parent / f"{folder.name}-stderr"
+    with stderr_path.open("wb") as stderr:
+        proc = subprocess.Popen(
+            [sys.executable, "-I", "-B", str(folder / "harness.py")],
+            cwd=folder,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+            start_new_session=True,  # its own process group, so we can stop its children too
+        )
+        job = _windows_job(proc)
+        try:
+            exit_code: int | None = proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            exit_code = None
+        finally:
+            _kill_all(proc, job)
     try:
-        _, stderr = proc.communicate(timeout=timeout_s)
-        return proc.returncode, stderr
-    except subprocess.TimeoutExpired:
-        return None, ""
+        text = stderr_path.read_bytes().decode(locale.getpreferredencoding(False), "replace")
     finally:
-        _kill_group(proc)
+        with contextlib.suppress(OSError):  # a process we couldn't stop may still hold it
+            stderr_path.unlink(missing_ok=True)
+    return exit_code, text if exit_code is not None else ""
 
 
-def _kill_group(proc: subprocess.Popen[str]) -> None:
-    """Kill anything still running, including processes the code started in the background."""
-    if os.name == "posix":
+def _windows_job(proc: subprocess.Popen[bytes]) -> int | None:
+    """Put the process in a Windows job, so every process it starts can be stopped with it.
+
+    Windows has no process groups. None if this isn't Windows or the job can't be made.
+    """
+    if os.name != "nt":
+        return None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel32.AssignProcessToJobObject.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    if not kernel32.AssignProcessToJobObject(job, int(proc._handle)):  # type: ignore[attr-defined]
+        _close_handle(job)
+        return None
+    return int(job)
+
+
+def _close_handle(handle: int) -> None:
+    kernel32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel32.CloseHandle(handle)
+
+
+def _kill_all(proc: subprocess.Popen[bytes], job: int | None) -> None:
+    """Stop the code and anything it started, including background processes."""
+    if job is not None:
+        kernel32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+        kernel32.TerminateJobObject.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+        kernel32.TerminateJobObject(job, 1)
+        _close_handle(job)
+    elif os.name == "posix":
         with contextlib.suppress(ProcessLookupError, PermissionError):  # already gone
             os.killpg(proc.pid, signal.SIGKILL)
-    elif proc.poll() is None:
+    if proc.poll() is None:
         proc.kill()
     proc.wait()
-    if proc.stderr:
-        proc.stderr.close()
