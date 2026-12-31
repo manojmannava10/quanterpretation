@@ -62,6 +62,7 @@ class GenerationResult:
     # never answered). None if the model didn't think.
     thinking_s: float | None = None
     memory_estimated: int = 0  # how memory_bytes was found: MEASURED, FILE_SIZE or ESTIMATED
+    memory_gpu_bytes: int | None = None  # how much of memory_bytes is in GPU memory, if known
     raw: dict[str, Any] = field(default_factory=dict)  # backend's raw response for debugging
 
 

@@ -276,6 +276,7 @@ def _run_one(
     row.tokens_per_s = gen.tokens_per_s
     row.memory_bytes = gen.memory_bytes
     row.memory_estimated = gen.memory_estimated
+    row.memory_gpu_bytes = gen.memory_gpu_bytes
     row.thinking_s = gen.thinking_s
     row.cached_prompt_tokens = gen.cached_prompt_tokens
     _score(row, job)

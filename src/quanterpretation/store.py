@@ -65,6 +65,7 @@ _ADDED_RESULT_COLUMNS = {
     "checks_json": "TEXT",
     "thinking_s": "REAL",
     "memory_estimated": "INTEGER NOT NULL DEFAULT 0",
+    "memory_gpu_bytes": "INTEGER",
 }
 _ADDED_INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_results_reuse ON results(settings_hash, test_id)",
@@ -112,6 +113,7 @@ class ResultRow:
     checks_json: str | None = None  # tests with several checks: the verdict on each
     thinking_s: float | None = None  # how long it thought before answering; None if it didn't
     memory_estimated: int = 0  # 0: measured, 1: the model file's size, 2: estimated from the file
+    memory_gpu_bytes: int | None = None  # how much of memory_bytes was in GPU memory, if known
 
     @property
     def checks(self) -> list[CheckResult]:

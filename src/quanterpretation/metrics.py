@@ -31,6 +31,7 @@ class ModelSummary:
     median_load_s: float | None  # measured during warm-ups
     memory_bytes: int | None
     memory_estimated: int  # how memory_bytes was found (backends.base: MEASURED, FILE_SIZE...)
+    memory_gpu_bytes: int | None  # how much of memory_bytes was in GPU memory, if known
     correct_per_min: float | None
     consistency: float | None  # share of repeated checks whose verdict never changed
     flaky_tests: tuple[str, ...]
@@ -41,6 +42,14 @@ class ModelSummary:
     @property
     def pass_rate(self) -> float:
         return self.passed / self.total if self.total else 0.0
+
+    @property
+    def gpu_percent(self) -> int | None:
+        """Percent of the model in GPU memory, only if some of it spilled into system RAM."""
+        size, gpu = self.memory_bytes, self.memory_gpu_bytes
+        if not size or gpu is None or gpu >= size:
+            return None
+        return gpu * 100 // size  # rounded down, so a small spill never shows as 100%
 
 
 @dataclass(frozen=True)
@@ -113,6 +122,9 @@ def summarise(rows: Sequence[ResultRow]) -> list[ModelSummary]:
 
 def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> ModelSummary:
     ok = [r for r in rows if r.error is None]
+    biggest = max(
+        (r for r in ok if r.memory_bytes), key=lambda r: r.memory_bytes or 0, default=None
+    )
     times = [r.total_s for r in ok if r.total_s is not None]
     verdicts = check_verdicts(rows)
     consistency, flaky = _consistency(verdicts)
@@ -139,6 +151,7 @@ def _summarise_model(model: str, rows: list[ResultRow], on_frontier: bool) -> Mo
         median_load_s=_median([r.load_s for r in rows]),
         memory_bytes=max((r.memory_bytes for r in ok if r.memory_bytes), default=None),
         memory_estimated=max((r.memory_estimated for r in ok if r.memory_bytes), default=0),
+        memory_gpu_bytes=biggest.memory_gpu_bytes if biggest else None,
         correct_per_min=correct_per_minute(rows),
         consistency=consistency,
         flaky_tests=flaky,

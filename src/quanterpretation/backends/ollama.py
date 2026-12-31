@@ -107,6 +107,7 @@ class OllamaBackend:
         output_tokens = int(final.get("eval_count") or 0)
         eval_ns = final.get("eval_duration") or 0
         load_ns = final.get("load_duration")
+        memory_bytes, memory_gpu_bytes = self._memory(model)  # asked after the clock has stopped
         return GenerationResult(
             text="".join(parts),
             prompt_tokens=int(final.get("prompt_eval_count") or 0),
@@ -115,7 +116,8 @@ class OllamaBackend:
             total_s=clock.total_s,
             load_s=load_ns / _NS_PER_S if load_ns is not None else None,
             tokens_per_s=output_tokens / (eval_ns / _NS_PER_S) if eval_ns else 0.0,
-            memory_bytes=self._memory_bytes(model),  # asked after the clock has stopped
+            memory_bytes=memory_bytes,
+            memory_gpu_bytes=memory_gpu_bytes,
             cached_prompt_tokens=final.get("prompt_eval_cached_count"),
             thinking_s=clock.thinking_s,
             raw=final,
@@ -151,17 +153,28 @@ class OllamaBackend:
         return self._thinkers[model]
 
     def _loaded(self, model: str) -> dict[str, Any] | None:
+        # /api/ps always names the tag: "llama3.2" is listed as "llama3.2:latest".
+        wanted = _with_tag(model)
         for m in self._request("GET", "/api/ps").get("models") or []:
-            if model in (m.get("name"), m.get("model")):
+            if wanted in (_with_tag(n) for n in (m.get("name"), m.get("model")) if n):
                 return m
         return None
 
-    def _memory_bytes(self, model: str) -> int | None:
-        """Total footprint (weights + context), whether it sits in GPU or CPU memory."""
+    def _memory(self, model: str) -> tuple[int | None, int | None]:
+        """Total footprint (weights + context), and how much of it is in GPU memory.
+
+        On a discrete GPU, a model that doesn't fit spills the rest into system RAM and slows
+        down; the GPU share shows that. On Apple chips the GPU share is all of it.
+        """
         try:
-            return (self._loaded(model) or {}).get("size")
+            loaded = self._loaded(model) or {}
         except BackendError:
-            return None  # a missing memory figure shouldn't throw away a good answer
+            return None, None  # a missing memory figure shouldn't throw away a good answer
+        size, vram = loaded.get("size"), loaded.get("size_vram")
+        return (
+            size if isinstance(size, int) else None,
+            vram if isinstance(vram, int) else None,
+        )
 
     def _stream_chat(
         self, payload: dict[str, Any], timeout_s: float, model: str
@@ -239,6 +252,14 @@ class OllamaBackend:
                 "or check the name with `quanterpretation models`."
             )
         return BackendError(f"Ollama returned HTTP {resp.status_code} for {path}: {error}")
+
+
+def _with_tag(name: str) -> str:
+    """The name with Ollama's default tag added if it has none (`llama3.2` -> `llama3.2:latest`).
+
+    Only the part after the last "/" can hold the tag; a ":" before it is a registry's port.
+    """
+    return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
 
 
 def _timeout_error(path: str, timeout: float | None) -> BackendError:

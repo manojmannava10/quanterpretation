@@ -224,6 +224,39 @@ def test_memory_comes_from_ps(respx_mock):
     assert result.memory_bytes == 2_500
 
 
+def test_memory_records_how_much_is_on_the_gpu(respx_mock):
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(return_value=chat_stream("hi"))
+    respx_mock.get(f"{OLLAMA}/api/ps").respond(
+        json={"models": [{"name": "tiny:q4", "size": 2_500, "size_vram": 1_000}]}
+    )
+    result = OllamaBackend().generate("tiny:q4", "x", None, GenOptions())
+    assert (result.memory_bytes, result.memory_gpu_bytes) == (2_500, 1_000)
+
+
+def test_untagged_name_matches_latest_in_ps(respx_mock):
+    """/api/ps lists "llama3.2" as "llama3.2:latest"; it must still be found."""
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(return_value=chat_stream("hi"))
+    respx_mock.get(f"{OLLAMA}/api/ps").respond(
+        json={"models": [{"name": "llama3.2:latest", "model": "llama3.2:latest", "size": 9}]}
+    )
+    assert OllamaBackend().generate("llama3.2", "x", None, GenOptions()).memory_bytes == 9
+
+
+def test_other_tags_and_registry_ports_are_not_confused(respx_mock):
+    respx_mock.post(f"{OLLAMA}/api/chat").mock(return_value=chat_stream("hi"))
+    respx_mock.get(f"{OLLAMA}/api/ps").respond(
+        json={
+            "models": [
+                {"name": "llama3.2:1b", "size": 1},
+                {"name": "host:5000/me/model:latest", "size": 2},
+            ]
+        }
+    )
+    backend = OllamaBackend()
+    assert backend.generate("llama3.2", "x", None, GenOptions()).memory_bytes is None
+    assert backend.generate("host:5000/me/model", "x", None, GenOptions()).memory_bytes == 2
+
+
 def test_missing_memory_figure_does_not_lose_the_answer(respx_mock):
     respx_mock.post(f"{OLLAMA}/api/chat").mock(return_value=chat_stream("hi"))
     respx_mock.get(f"{OLLAMA}/api/ps").respond(500)
@@ -239,6 +272,16 @@ def test_unload_waits_until_the_model_is_gone(respx_mock, monkeypatch):
     ps = respx_mock.get(f"{OLLAMA}/api/ps").mock(side_effect=[still, still, gone])
     OllamaBackend().unload("tiny:q4")
     assert ps.call_count == 3
+
+
+def test_unload_waits_for_an_untagged_model(respx_mock, monkeypatch):
+    monkeypatch.setattr("quanterpretation.backends.ollama._UNLOAD_POLL_S", 0)
+    respx_mock.post(f"{OLLAMA}/api/generate").respond(json={"done": True})
+    still = httpx.Response(200, json={"models": [{"name": "llama3.2:latest"}]})
+    gone = httpx.Response(200, json={"models": []})
+    ps = respx_mock.get(f"{OLLAMA}/api/ps").mock(side_effect=[still, gone])
+    OllamaBackend().unload("llama3.2")
+    assert ps.call_count == 2
 
 
 def test_unload_gives_up_with_a_hint(respx_mock, monkeypatch):

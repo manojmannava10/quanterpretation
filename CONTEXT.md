@@ -130,6 +130,7 @@ class GenerationResult:
     memory_bytes: int | None    # model memory footprint if available
     thinking_s: float | None    # first thinking token to first answer token; None = didn't think
     memory_estimated: int       # 0: measured, 1: the model file's size, 2: estimated from the file
+    memory_gpu_bytes: int | None  # how much of memory_bytes is in GPU memory, if known
     raw: dict                   # backend's raw response for debugging
 
 class Backend(Protocol):
@@ -162,7 +163,10 @@ Default base URL `http://localhost:11434`. **Verify field names against current 
   - For **time to first token**, use `stream: true` and time the first chunk with content or `thinking`. The final chunk still carries the duration fields.
   - Thinking models stream `message.thinking` before `message.content`. Record how long they think separately (§9.5).
   - `think: false` turns thinking off. `think: true` is an error for a model that can't think, so it's only sent to models whose `/api/show` capabilities include `thinking`.
-- `GET /api/ps`: loaded models, including `size` and `size_vram`. Use these for memory.
+- `GET /api/ps`: loaded models, including `size` and `size_vram`. Use these for memory: `size` is the
+  footprint, and `size_vram < size` means part of the model spilled into system RAM (the report shows
+  "N% on GPU"). It always names the tag, so a model asked for as `llama3.2` is listed as
+  `llama3.2:latest`; match names with `:latest` added to an untagged name.
 - Unload a model by sending a request with `keep_alive: 0`.
 
 ### llama.cpp server (second)
@@ -327,7 +331,7 @@ results(id INTEGER PK, run_id TEXT, model TEXT, quant TEXT, param_size TEXT,
         error TEXT, cached_prompt_tokens INTEGER, load_s REAL,
         settings_hash TEXT, reused INTEGER, verdict_key TEXT,
         checks_json TEXT,     -- tests with several checks: [{name, category, scorer, passed, detail}]
-        thinking_s REAL, memory_estimated INTEGER)
+        thinking_s REAL, memory_estimated INTEGER, memory_gpu_bytes INTEGER)
 ```
 
 For a test with several checks, `passed` means that all of them passed, and `score` is the share that did.

@@ -162,6 +162,19 @@ def test_leaderboard_shows_thinking_time_and_file_sizes():
     assert "the file's size" in html and "worked out from the model file" in html
 
 
+def test_leaderboard_shows_when_a_model_spilled_off_the_gpu():
+    rows = [
+        row("spilled", memory_bytes=8_000_000_000, memory_gpu_bytes=5_999_000_000),
+        row("fits", memory_bytes=4_000_000_000, memory_gpu_bytes=4_000_000_000),
+        row("unknown", memory_bytes=4_000_000_000),
+    ]
+    html = page(rows)
+    assert html.count("% on GPU</small>") == 1
+    assert "8.0 GB<small>74% on GPU</small>" in html
+    assert "ran from system RAM" in html
+    assert "on GPU" not in page()
+
+
 def test_leaderboard_marks_gaps_that_could_be_luck():
     few = [row(m, "t", passed=m == "top") for m in ("top", "other")]
     other_right = [row("other", "easy"), row("top", "easy")]
