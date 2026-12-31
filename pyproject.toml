@@ -1,6 +1,6 @@
 [project]
 name = "quanterpretation"
-version = "0.1.3"
+version = "0.1.4"
 description = "Benchmark local LLMs on your own prompts: quality, speed and memory across quantisation levels."
 readme = "README.md"
 authors = [
