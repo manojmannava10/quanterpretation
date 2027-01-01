@@ -165,7 +165,8 @@ Default base URL `http://localhost:11434`. **Verify field names against current 
   - `think: false` turns thinking off. `think: true` is an error for a model that can't think, so it's only sent to models whose `/api/show` capabilities include `thinking`.
 - `GET /api/ps`: loaded models, including `size` and `size_vram`. Use these for memory: `size` is the
   footprint, and `size_vram < size` means part of the model spilled into system RAM (the report shows
-  "N% on GPU"). It always names the tag, so a model asked for as `llama3.2` is listed as
+  "N% on GPU"). `size_vram: 0` means it ran on the CPU (the report shows "on CPU"). `/api/ps` always
+  names the tag, so a model asked for as `llama3.2` is listed as
   `llama3.2:latest`; match names with `:latest` added to an untagged name.
 - Unload a model by sending a request with `keep_alive: 0`.
 

@@ -58,9 +58,14 @@ class ModelSummary:
     def gpu_percent(self) -> int | None:
         """Percent of the model in GPU memory, only if some of it spilled into system RAM."""
         size, gpu = self.memory_bytes, self.memory_gpu_bytes
-        if not size or gpu is None or gpu >= size:
+        if not size or not gpu or gpu >= size:
             return None
         return gpu * 100 // size  # rounded down, so a small spill never shows as 100%
+
+    @property
+    def on_cpu(self) -> bool:
+        """None of the model was in GPU memory, e.g. because the computer has no usable GPU."""
+        return bool(self.memory_bytes) and self.memory_gpu_bytes == 0
 
 
 @dataclass(frozen=True)

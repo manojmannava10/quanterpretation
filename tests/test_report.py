@@ -173,6 +173,14 @@ def test_leaderboard_shows_when_a_model_spilled_off_the_gpu():
     assert "8.0 GB<small>74% on GPU</small>" in html
     assert "ran from system RAM" in html
     assert "on GPU" not in page()
+    assert "on CPU" not in html and "“On CPU”" not in html
+
+
+def test_leaderboard_says_when_a_model_ran_on_the_cpu():
+    html = page([row("m", memory_bytes=4_000_000_000, memory_gpu_bytes=0)])
+    assert "4.0 GB<small>on CPU</small>" in html
+    assert "“On CPU” means" in html
+    assert "on GPU" not in html  # nothing spilled, so don't say that it didn't fit
 
 
 def test_leaderboard_marks_gaps_that_could_be_luck():
